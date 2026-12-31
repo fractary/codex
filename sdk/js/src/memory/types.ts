@@ -134,6 +134,43 @@ export interface MemorySearchResult {
 }
 
 /**
+ * Memory entry as it was at a git commit
+ */
+export interface MemoryCommitEntry {
+  /** Path of the file in the commit, from the repository root, with forward slashes */
+  path: string
+  /** Git object ID of the file's content */
+  blob: string
+  frontmatter: MemoryFrontmatter
+  /** Text after the front matter */
+  body: string
+}
+
+/**
+ * Options for listing memories at a commit
+ */
+export interface MemoryCommitListOptions {
+  /** Anything git resolves to a commit: an ID, a branch, a tag, HEAD~1 */
+  at: string
+}
+
+/**
+ * Search query for memories at a commit
+ */
+export interface MemoryCommitSearchQuery extends MemorySearchQuery {
+  /** Anything git resolves to a commit: an ID, a branch, a tag, HEAD~1 */
+  at: string
+}
+
+/**
+ * Search result for a memory at a commit
+ */
+export interface MemoryCommitSearchResult {
+  entry: MemoryCommitEntry
+  score: number
+}
+
+/**
  * Options for writing a memory
  */
 export interface MemoryWriteOptions {
