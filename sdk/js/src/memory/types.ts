@@ -75,6 +75,11 @@ export interface MemoryFrontmatter {
   deprecated_reason?: string
   superseded_by?: string
 
+  // Origin. The writer stamps these in proposal mode
+  origin_writer?: string
+  origin_run_id?: string
+  origin_step_id?: string
+
   // Legacy compatibility
   id?: string
   verified?: boolean
@@ -173,6 +178,32 @@ export interface MemoryCommitSearchResult {
 }
 
 /**
+ * Which writer, run and step a proposal came from
+ */
+export interface MemoryProposalOrigin {
+  writer: string
+  run_id: string
+  step_id: string
+}
+
+/**
+ * Options for writing a memory as a proposal
+ */
+export interface MemoryProposalOptions {
+  origin: MemoryProposalOrigin
+  /**
+   * Memory folder to write under, in place of the configured one.
+   * A relative path is read from the project root.
+   */
+  dir?: string
+  /**
+   * Commit whose entries duplicates are checked against. Without it, the
+   * working tree is used, as in write() without a proposal.
+   */
+  at?: string
+}
+
+/**
  * Options for writing a memory
  */
 export interface MemoryWriteOptions {
@@ -182,6 +213,11 @@ export interface MemoryWriteOptions {
   body: string
   frontmatter: Partial<MemoryFrontmatter>
   template?: string
+  /**
+   * Write the memory as a proposal: a draft that carries its origin. The front
+   * matter can then name no status, origin, count or verified mark.
+   */
+  proposal?: MemoryProposalOptions
 }
 
 /**
@@ -192,6 +228,11 @@ export interface MemoryWriteResult {
   file_path: string
   deduplicated: boolean
   existing_id?: string
+  /**
+   * Full ID of the commit in which a duplicate was found. Set only when
+   * duplicates were checked against a commit.
+   */
+  existing_commit?: string
 }
 
 /**
