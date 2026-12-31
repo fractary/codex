@@ -19,7 +19,7 @@ import {
   DEFAULT_MEMORY_CONFIG,
 } from './types.js'
 import { parseFrontmatter } from './frontmatter.js'
-import { matchesQuery, relevanceScore } from './query.js'
+import { checkStatuses, matchesQuery, relevanceScore } from './query.js'
 
 /**
  * Recursively find all .md files in a directory
@@ -98,6 +98,8 @@ export class MemorySearcher {
    * 2. Synced memories from other projects
    */
   search(query: MemorySearchQuery): MemorySearchResult[] {
+    checkStatuses(query.statuses)
+
     const index = this.loadOrRebuildIndex()
 
     // Filter by explicit criteria

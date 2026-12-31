@@ -28,7 +28,11 @@
  *
  * // Search the memories as they were at a commit
  * const reader = new MemoryCommitReader('/path/to/project')
- * const atCommit = reader.search({ at: 'HEAD~1', text: 'Cannot find module' })
+ * const atCommit = reader.search({
+ *   at: 'HEAD~1',
+ *   text: 'Cannot find module',
+ *   statuses: ['unverified', 'verified'],
+ * })
  * ```
  */
 
