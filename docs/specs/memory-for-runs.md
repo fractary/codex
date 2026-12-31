@@ -1,0 +1,136 @@
+# Memory for runs: what Codex provides
+
+| Field | Value |
+|-------|-------|
+| **Status** | Proposed |
+| **Created** | 2026-12-31 |
+| **Author** | claude-code |
+| **Number** | None yet. The owner gives this spec its number |
+| **Related** | `fractary/faber` `docs/specs/learning-over-time.md`; `SPEC-00026-claude-memory-bridge-and-session-logs.md` |
+
+**On the number.** `docs/specs/` holds `SPEC-00016` and `SPEC-00026`, and three files without a number under `docs/specs/specs/`. The repository writes down no rule for the next number, and the memory module cites SPEC-00034, which is not in the repository (C11). So this file has a name and no number.
+
+## 1. Why
+
+**Decided by the owner on 2026-12-31.** A FABER run may be made on a machine that is created for it and deleted when the run ends. So nothing an agent learned is kept on one machine only, and the code host alone must be enough to carry it to the next machine. The owner also decided that day that agents and workflows should later improve over time. That asks nothing of Codex beyond this file.
+
+What agents learn must therefore be files in a repository, which code writes and reads. Codex already has the place: the memory type, under `.fractary/codex/memory/`. The full design is in `fractary/faber`, `docs/specs/learning-over-time.md`. It is proposed, not decided. In short:
+
+- An agent proposes an entry. Code writes it through Codex's writer, as a `draft`, and stamps which run and step it came from.
+- A person keeps an entry by merging a pull request that holds entries only. In it the entry's status is `unverified`.
+- Code gives a run only kept entries, with status `unverified` or `verified`, read as they were at the commit the run started from. A run never reads what it wrote itself.
+- How often an entry was used is counted from run records. Nothing writes a count into the entry.
+
+This file says only what Codex must provide for that. It stands by itself: a session in this repository needs no other document. Everything below is proposed.
+
+## 2. Terms
+
+| Term | Meaning |
+|---|---|
+| Entry | One file of the memory type: front matter and a body |
+| Proposal | An entry that code wrote for a run, on an agent's proposal. Its status is `draft`, and it has an origin |
+| Origin | Which writer, run and step an entry came from. Code stamps it, and a caller cannot set it |
+| Kept entry | An entry on the default branch of its repository, with status `unverified` or `verified` |
+| At a commit | As the files were in a given commit, read through git objects, whatever the working tree holds |
+| Harness memory | A memory folder that an agent harness keeps by itself on a machine, outside the repository |
+
+## 3. Findings
+
+Paths are relative to this repository at `779d074`. One finding names the `faber` repository, at `64dfd4c`. Nothing was run. Findings come from reading code and documents.
+
+| # | Finding | Evidence |
+|---|---|---|
+| C1 | The memory type is built in: files under `memory/**` and `.fractary/codex/memory/**`. The type also lists `syncPatterns`, and no code outside the type definitions reads them. | `sdk/js/src/types/built-in.ts:25,132-147`; `sdk/js/src/types/custom.ts:21,161` |
+| C2 | The writer takes the next ID from the highest sequence number in the local type folder. It writes `status: draft` and `success_count: 0`, then spreads the caller's front matter over them, so a caller can set any status and any key. Only the type and the ID are protected. For a near-duplicate it writes nothing and returns the existing entry. | `sdk/js/src/memory/writer.ts:76-95,162-195,331-352` |
+| C3 | The searcher reads the working tree and the cache folder, and writes an index file into the cache folder. It filters by status only when the query names one. It ranks by the success count in the file, a verified mark, agent and phase matches, and local before synced. | `sdk/js/src/memory/searcher.ts:139-168,188-225,230-287,292-318,374-383` |
+| C4 | Front matter is read by a hand-written parser that takes flat keys and simple lists only. The writer has its own serializer and a second parser. `id` is accepted as a legacy key, but `type` is not read as `memory_type`, so a search that names a type misses an entry that says `type:`. | `sdk/js/src/memory/searcher.ts:29-110,194`; `sdk/js/src/memory/writer.ts:39-71,229-302`; `sdk/js/src/memory/types.ts:78-82` |
+| C5 | The create skill disagrees with itself. Its instructions show `id` and `type`, and its templates write `memory_id` and `memory_type`. It counts files for the next sequence number, where the SDK takes the highest number plus one. | `plugins/codex/skills/fractary-codex-memory-create/SKILL.md:31-44`; `plugins/codex/skills/fractary-codex-memory-create/templates/troubleshooting.md:1-8`; `plugins/codex/skills/fractary-codex-memory-create/docs/id-generation.md:16-22` |
+| C6 | Statuses are `draft`, `unverified`, `verified` and `deprecated`. Every new entry is a `draft`. Only the audit skill changes a status, and it asks the user first. So an entry stays a `draft` until an audit. | `sdk/js/src/memory/types.ts:22`; `sdk/js/src/memory/writer.ts:186`; `plugins/codex/skills/fractary-codex-memory-create/SKILL.md:49`; `plugins/codex/skills/fractary-codex-memory-audit/SKILL.md:22-26` |
+| C7 | The SDK exports the writer and the searcher, and nothing in this repository calls them: no command, no MCP tool and no test. FABER's SDK wraps both behind an adapter that loads this package at run time, and nothing found there calls the wrapper. | `sdk/js/src/index.ts:437-456`; `cli/src/commands/`; `mcp/server/src/tools.ts:25-108`; `sdk/js/tests/unit/`; faber `sdk/js/src/storage/codex-adapter.ts:361-398` |
+| C8 | Sync picks files by the path patterns of the project's config and by routing. It reads no status. Its manifest records, for each file, the path, a hash, the size, a time and the side it came from. It records no commit of the codex repository. | `sdk/js/src/sync/directional-patterns.ts:28,62`; `sdk/js/src/sync/types.ts:38-67`; `docs/features/sync.md:20-25` |
+| C9 | The memory type names an archive after 365 days, to cloud storage. A method returns that setting, and no caller of it was found in the SDK, the CLI or the MCP server. | `sdk/js/src/types/built-in.ts:141-142`; `sdk/js/src/types/registry.ts:186-200` |
+| C10 | SPEC-00026 is not built. The plugin has six skills, and none is the bridge. It has no hooks folder, and nothing uploads session logs. | `plugins/codex/skills/`; `plugins/codex/` |
+| C11 | The memory module's comments cite SPEC-00034, "Codex Memory System". That spec is not in the repository. | `sdk/js/src/memory/types.ts:5`; `sdk/js/src/memory/writer.ts:7`; `sdk/js/src/memory/searcher.ts:8` |
+
+## 4. Changes
+
+Sizes: **S** ≤ 1 day, **M** 2–4 days, **L** 1–2 weeks. MR1 to MR9 are the nine items of the section "Needed from Codex" in FABER's spec, in its order. The last column says whether the change alters what the SDK does for a caller that exists today.
+
+| ID | Change | Acceptance | Size | Contract for existing callers |
+|---|---|---|---|---|
+| MR1 | **One front matter.** The SDK's shape is the contract: `memory_id` and `memory_type`. The create skill's instructions and documents write it, as its templates already do, and take the SDK's rule for IDs. The searcher reads `id` and `type` as legacy names (C4, C5). | An entry written by following the skill is found by a search that names its type. So is an old entry that says `id` and `type` | S | No change. It reads more than before |
+| MR2 | **A proposal mode in the writer.** A new option. In it the status is always `draft`, and the writer stamps three flat keys: `origin_writer`, `origin_run_id` and `origin_step_id`. The caller can set neither. It writes no count key. It can write into a folder that the caller names, and check duplicates against the entries of a commit (MR4). The keys are flat because the parser reads flat keys only (C4). | A proposal whose front matter names a status or an origin key is refused with an error. The file holds the three origin keys. `write()` without the option does what it does today | M | No change. A new option |
+| MR3 | **IDs that do not collide.** In proposal mode the ID carries a short hash where the sequence number is: a hash of the type, the title and the origin. Two machines that share no folder can then write at once (C2). Old IDs stay valid. | Two writers with separate folders give different IDs to different entries. The same proposal written twice gets the same ID | S | No change, while only proposal mode uses the new form (question 2) |
+| MR4 | **Reading at a commit.** A reader that lists, parses and searches the entries of the memory folder as they were at a commit, through git objects and with no checkout. It writes no file. The same commit and query give the same entries in the same order, and ties go by ID. It needs git on the path, and only reads (C3). | An entry is changed in the working tree and not committed: a search at the commit returns the committed text. No file in the project changes. Two calls return the same list | M | No change. A new method |
+| MR5 | **Status respected.** The query takes a list of statuses. A caller that names `unverified` and `verified` gets no draft and no deprecated entry. The default stays as it is for now: every entry starts as a draft, so a new default would empty today's searches (C3, C6). | Tests for the list. A search without it returns what it returns today | S | No change as proposed. A changed default would change every caller's results (question 3) |
+| MR6 | **Use counts out of the file.** The searcher takes counts from the caller when they are given, and then ignores the file's. Proposal mode writes none. The documents call `success_count`, `usage_count` and `last_used` legacy (C2, C3). | With counts supplied, two entries that differ only in `success_count` rank the same. An entry's hash does not change when it is used | S | No change. Ranking differs only when a caller supplies counts |
+| MR7 | **Sync carries kept entries only, and says where they came from.** A config key lists the statuses of the memory entries that sync sends to the codex repository. The default is all, as today. The manifest records the commit of the codex repository that a pull read (C8). | With the key set to `unverified` and `verified`, a draft is not sent. After a pull the manifest names the commit | M | No change with the default. The manifest gains a field |
+| MR8 | **A command for memory.** `fractary-codex memory list`, `show <id>` and `search`, with `--at <commit>`, `--status` and `--json`. They only read. FABER and people then call code, where today there is only skill text (C7). | `memory search --at <commit> --json` prints each entry with its path and the hash of its content, and changes no file | M | No change. New commands |
+| MR9 | **The bridge of SPEC-00026.** The owner's choice (§5). Whatever is chosen, what comes from a harness's own memory arrives as a `draft`. | Follows the choice | — | None |
+
+**Shapes.** A sketch, so that the changes can be pictured. The names are not fixed.
+
+```ts
+// MR2, MR3: a proposal. The writer sets the status and the origin keys.
+writer.write({ memory_type, title, description, body, frontmatter,
+               proposal: { origin: { writer, run_id, step_id },
+                           dir,     // the folder to write into
+                           at } })  // the commit whose entries duplicates are checked against
+
+// MR4, MR5, MR6: entries as they were at a commit. It writes nothing.
+reader.search({ at: commit, statuses: ['unverified', 'verified'], phase, agent, text, limit },
+              { counts })           // use counts by memory_id, from the caller; optional
+```
+
+**Order.** MR2 to MR5 come first. FABER's step of proposing needs MR2 and MR3, and its step of giving entries to a run needs MR4 and MR5. The first pull request adds tests for the writer, the searcher and the parser as they behave today, because none exist (C7). Then MR1, MR8, MR6 and MR7. MR9 waits for the owner. Until MR2 to MR5 land, FABER can check, stamp and filter on its own side.
+
+## 5. What becomes of SPEC-00026
+
+SPEC-00026 plans three things for a person who works on several machines: a bridge skill with hooks that copies entries between the harness's own memory folder and `.fractary/codex/memory/auto/`, session logs sent to storage, and other projects' memories copied into the harness's folder. None of it is built (C10).
+
+**What it assumed.** Its section on what the harness provides says that no setting moves the harness's memory folder. That is why it copies files both ways. The documentation of the harness, Claude Code, was read on 2026-12-31 and not tested. It names a setting that moves the folder (`autoMemoryDirectory`), beside the ones that turn the memory off, which SPEC-00026 knew.
+
+**What that changes.** If the setting works as documented, the copying, the hooks and the step that works out each machine's folder name may not be needed. A person's session can keep its memory in a folder that the person names. Three things stay true either way:
+
+- The harness writes in its own form, not in Codex's. Something still turns such a file into a Codex entry.
+- A model wrote it and no person read it. It is a `draft`, and no run is given it (§1).
+- Which settings files may carry the setting was not verified. If a file that the project shares cannot, each person sets it.
+
+FABER proposes to turn the harness's own memory off in its runs. So the bridge matters for a person's own sessions only.
+
+**The choice is the owner's:**
+
+1. Build the bridge as SPEC-00026 describes it.
+2. Use the setting, and build only the step that turns a harness file into a draft entry.
+3. Leave the harness's memory as each person's scratch, and write entries with the create skill.
+
+SPEC-00026's session logs are a separate matter, and this file changes nothing about them.
+
+## 6. Risks
+
+| Risk | Mitigation |
+|---|---|
+| A changed default breaks a caller of the published package: the status filter, the ranking or the form of an ID | Every change is an added option, and the defaults stay (the last column of §4). A default changes only in a major version, after the owner's answer |
+| The hand-written parser misreads a new key | The origin keys are flat. The first pull request adds tests for the parser (C4, C7) |
+| Reading at a commit is slow in a large repository | It reads one folder's tree and its blobs. It may keep a cache by tree ID, outside tracked files |
+| Drafts that sync already sent to other projects stay there | MR7 is a setting. A review of existing entries comes before any new default (question 3) |
+| This file and SPEC-00034 disagree | Question 1 |
+
+## 7. Not verified
+
+- Nothing was run. The memory module has no tests, so its behaviour was read from code.
+- The harness: that the setting moves the folder as documented, and from which settings files it is accepted.
+- Whether anything outside this repository and FABER calls the memory API of the published package.
+- Whether a skill or a script of the plugin archives memory files. C9 covers the SDK, the CLI and the MCP server only.
+- SPEC-00034 was not found, so this file may repeat or contradict it.
+- FABER's spec was being written on the same day. For FABER's side that file holds. For what Codex provides, this one does.
+
+## 8. Open questions for the owner
+
+1. **The number** of this spec, and where SPEC-00034 is.
+2. **IDs.** Do only proposals get the new form (MR3), or every new entry?
+3. **The default search.** Does it later leave out drafts (MR5)? Existing entries are drafts until an audit, so they need a review first.
+4. **Keeping.** Is `unverified` the right status for an entry that a person kept by merging it, or does keeping need a mark of its own?
+5. **SPEC-00026.** Which of the three choices of §5. And may a person's own session be given other projects' entries that nobody kept for this project?
+6. **Sync.** Do drafts stop crossing to other projects by default (MR7), and from when?
+7. **MCP.** Tools for memory beside the command (MR8)?
