@@ -446,11 +446,17 @@ export {
   type MemorySearchResult,
   type MemoryWriteOptions,
   type MemoryWriteResult,
+  type MemoryCommitEntry,
+  type MemoryCommitListOptions,
+  type MemoryCommitSearchQuery,
+  type MemoryCommitSearchResult,
   type MemoryConfig,
   MEMORY_TYPE_PREFIXES,
   DEFAULT_MEMORY_CONFIG,
   // Searcher
   MemorySearcher,
+  // Commit reader
+  MemoryCommitReader,
   // Writer
   MemoryWriter,
 } from './memory/index.js'

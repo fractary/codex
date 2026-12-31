@@ -16,98 +16,10 @@ import {
   type MemoryIndexEntry,
   type MemorySearchQuery,
   type MemorySearchResult,
-  type MemoryFrontmatter,
   DEFAULT_MEMORY_CONFIG,
 } from './types.js'
-
-/**
- * Parse YAML frontmatter from a markdown file's content
- *
- * Extracts the YAML block between --- delimiters without
- * requiring a full YAML parser (simple key-value extraction).
- */
-function parseFrontmatter(content: string): MemoryFrontmatter | null {
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)
-  if (!match) return null
-
-  const yaml = match[1]!
-  const frontmatter: Record<string, unknown> = {}
-
-  let currentKey = ''
-  let inArray = false
-  let arrayValues: string[] = []
-
-  for (const line of yaml.split('\n')) {
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith('#')) continue
-
-    // Array item
-    if (trimmed.startsWith('- ') && inArray) {
-      let value = trimmed.slice(2).trim()
-      // Strip quotes
-      if ((value.startsWith('"') && value.endsWith('"')) ||
-          (value.startsWith("'") && value.endsWith("'"))) {
-        value = value.slice(1, -1)
-      }
-      arrayValues.push(value)
-      continue
-    }
-
-    // If we were collecting an array, save it
-    if (inArray && currentKey) {
-      frontmatter[currentKey] = arrayValues
-      inArray = false
-      arrayValues = []
-      currentKey = ''
-    }
-
-    // Key-value pair
-    const kvMatch = trimmed.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.*)$/)
-    if (kvMatch) {
-      const key = kvMatch[1]!
-      let value = kvMatch[2]!.trim()
-
-      if (value === '' || value === '[]') {
-        // Could be start of array block or empty value
-        // Peek: if next meaningful line starts with -, it's an array
-        currentKey = key
-        inArray = true
-        arrayValues = []
-        if (value === '[]') {
-          frontmatter[key] = []
-          inArray = false
-          currentKey = ''
-        }
-        continue
-      }
-
-      // Strip quotes
-      if ((value.startsWith('"') && value.endsWith('"')) ||
-          (value.startsWith("'") && value.endsWith("'"))) {
-        value = value.slice(1, -1)
-      }
-
-      // Parse booleans and numbers
-      if (value === 'true') frontmatter[key] = true
-      else if (value === 'false') frontmatter[key] = false
-      else if (value === 'null') frontmatter[key] = null
-      else if (/^-?\d+$/.test(value)) frontmatter[key] = parseInt(value, 10)
-      else if (/^-?\d+\.\d+$/.test(value)) frontmatter[key] = parseFloat(value)
-      else frontmatter[key] = value
-    }
-  }
-
-  // Final array flush
-  if (inArray && currentKey) {
-    frontmatter[currentKey] = arrayValues
-  }
-
-  if (!frontmatter.title && !frontmatter.memory_id && !frontmatter.id) {
-    return null
-  }
-
-  return frontmatter as unknown as MemoryFrontmatter
-}
+import { parseFrontmatter } from './frontmatter.js'
+import { matchesQuery, relevanceScore } from './query.js'
 
 /**
  * Recursively find all .md files in a directory
@@ -189,29 +101,12 @@ export class MemorySearcher {
     const index = this.loadOrRebuildIndex()
 
     // Filter by explicit criteria
-    let candidates = index.entries.filter(entry => {
-      const fm = entry.frontmatter
-      if (query.memory_type && fm.memory_type !== query.memory_type) return false
-      if (query.category && fm.category !== query.category) return false
-      if (query.phase) {
-        const phases = fm.phases || (fm.phase ? [fm.phase] : [])
-        if (!phases.includes(query.phase)) return false
-      }
-      if (query.agent) {
-        const agents = fm.agents || (fm.agent ? [fm.agent] : [])
-        if (!agents.includes(query.agent)) return false
-      }
-      if (query.tags && query.tags.length > 0) {
-        if (!fm.tags || !query.tags.some(t => fm.tags!.includes(t))) return false
-      }
-      if (query.status && fm.status !== query.status) return false
-      return true
-    })
+    let candidates = index.entries.filter(entry => matchesQuery(entry.frontmatter, query))
 
     // Score candidates
     const scored: MemorySearchResult[] = candidates.map(entry => ({
       entry,
-      score: this.calculateRelevanceScore(entry, query),
+      score: relevanceScore(entry.frontmatter, entry.source, query),
       source: entry.source,
       filePath: entry.file_path,
     }))
@@ -222,68 +117,6 @@ export class MemorySearcher {
     // Return top N
     const limit = query.limit || 20
     return scored.slice(0, limit)
-  }
-
-  /**
-   * Calculate relevance score for a memory entry
-   */
-  private calculateRelevanceScore(entry: MemoryIndexEntry, query: MemorySearchQuery): number {
-    const fm = entry.frontmatter
-    let score = 0
-
-    // Base score from success count (0-40 points)
-    score += Math.min((fm.success_count || 0) * 2, 40)
-
-    // Verified status bonus (10 points)
-    if (fm.status === 'verified' || fm.verified === true) {
-      score += 10
-    }
-
-    // Agent match boost (20 points)
-    if (query.agent) {
-      const agents = fm.agents || (fm.agent ? [fm.agent] : [])
-      if (agents.includes(query.agent)) {
-        score += 20
-      }
-    }
-
-    // Phase match boost (10 points)
-    if (query.phase) {
-      const phases = fm.phases || (fm.phase ? [fm.phase] : [])
-      if (phases.includes(query.phase)) {
-        score += 10
-      }
-    }
-
-    // Source priority (local = 10, synced = 5)
-    score += entry.source === 'local' ? 10 : 5
-
-    // Text-based matching against symptoms and keywords
-    if (query.text) {
-      const queryLower = query.text.toLowerCase()
-
-      // Symptom match (15 points)
-      if (fm.symptoms && fm.symptoms.some(s => s.toLowerCase().includes(queryLower) || queryLower.includes(s.toLowerCase()))) {
-        score += 15
-      }
-
-      // Keyword match (5 points)
-      if (fm.keywords && fm.keywords.some(k => queryLower.includes(k.toLowerCase()))) {
-        score += 5
-      }
-
-      // Description match (8 points)
-      if (fm.description && fm.description.toLowerCase().includes(queryLower)) {
-        score += 8
-      }
-
-      // Title match (5 points)
-      if (fm.title && fm.title.toLowerCase().includes(queryLower)) {
-        score += 5
-      }
-    }
-
-    return score
   }
 
   /**
