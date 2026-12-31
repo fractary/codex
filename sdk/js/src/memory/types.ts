@@ -119,6 +119,8 @@ export interface MemorySearchQuery {
   tags?: string[]
   /** Filter by status */
   status?: MemoryStatus
+  /** Filter by any of these statuses. An empty list matches no entry. */
+  statuses?: MemoryStatus[]
   /** Maximum results to return (default: 20) */
   limit?: number
 }

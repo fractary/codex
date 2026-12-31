@@ -19,7 +19,7 @@ import {
   DEFAULT_MEMORY_CONFIG,
 } from './types.js'
 import { bodyAfterFrontmatter, parseFrontmatter } from './frontmatter.js'
-import { matchesQuery, relevanceScore } from './query.js'
+import { checkStatuses, matchesQuery, relevanceScore } from './query.js'
 
 const DEFAULT_LIMIT = 20
 
@@ -167,6 +167,7 @@ export class MemoryCommitReader {
    * scores are ordered by ID and then by path.
    */
   search(query: MemoryCommitSearchQuery): MemoryCommitSearchResult[] {
+    checkStatuses(query.statuses)
     const limit = checkLimit(query.limit)
 
     return this.list({ at: query.at })

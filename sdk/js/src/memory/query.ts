@@ -8,6 +8,19 @@
 import { type MemoryFrontmatter, type MemorySearchQuery } from './types.js'
 
 /**
+ * Throw when the statuses of a query are given and are not a list
+ *
+ * A text has includes() too, and 'unverified' includes 'verified'.
+ */
+export function checkStatuses(statuses: unknown): void {
+  if (statuses !== undefined && !Array.isArray(statuses)) {
+    throw new Error(
+      `Invalid statuses: ${String(statuses)}. Expected a list of statuses`
+    )
+  }
+}
+
+/**
  * Check an entry against the filters of a query
  */
 export function matchesQuery(
@@ -28,6 +41,12 @@ export function matchesQuery(
     if (!fm.tags || !query.tags.some(t => fm.tags!.includes(t))) return false
   }
   if (query.status && fm.status !== query.status) return false
+  if (query.statuses !== undefined) {
+    // An entry with no status matches no list
+    if (fm.status === undefined || !query.statuses.includes(fm.status)) {
+      return false
+    }
+  }
   return true
 }
 
