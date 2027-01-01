@@ -261,6 +261,33 @@ function checkChanges(changes: Partial<MemoryFrontmatter>): void {
   }
 }
 
+/**
+ * Check for a key that says which entry this is, or where it came from
+ */
+function isProtectedKey(key: string): boolean {
+  return key === 'memory_id' || key === 'id' || key.startsWith('origin_')
+}
+
+/**
+ * Throw when a change of update() would change, add or remove a protected key
+ *
+ * Values are compared as the text that is written for them, because the parser
+ * reads some texts as numbers. No value, given for a key that has none, is no
+ * change. A list is never the same as a text, though it is written as one.
+ */
+function checkProtectedKeys(current: Record<string, unknown>, changes: Partial<MemoryFrontmatter>): void {
+  for (const [key, value] of Object.entries(changes)) {
+    if (!isProtectedKey(key)) continue
+
+    const held = current[key]
+    const given: unknown = value
+    const isSame = given === undefined || given === null
+      ? held === undefined || held === null
+      : typeof given !== 'object' && held !== undefined && typeof held !== 'object' && String(given) === String(held)
+    if (!isSame) throw new Error(`Invalid changes: key "${key}" cannot be changed`)
+  }
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -569,6 +596,11 @@ export class MemoryWriter {
    *
    * Throws when a change has a key that would not be read back, or a value
    * that holds a line break.
+   *
+   * Also throws when a change would change, add or remove the ID (memory_id,
+   * or the legacy id) or a key that starts with origin_. The value that the
+   * file already holds is accepted. See docs/specs/memory-for-runs.md
+   * (section 9).
    */
   update(memoryId: string, changes: Partial<MemoryFrontmatter>): void {
     checkChanges({ ...changes })
@@ -652,6 +684,8 @@ export class MemoryWriter {
     if (inArray && currentKey) {
       updatedFm[currentKey] = arrayValues
     }
+
+    checkProtectedKeys(updatedFm, { ...changes })
 
     // Merge changes
     const merged = { ...updatedFm, ...changes, updated: new Date().toISOString().split('T')[0] }

@@ -632,14 +632,13 @@ describe('memory/writer', () => {
       expect(read(file)).not.toContain('category')
     })
 
-    it('DEFECT: update() can change memory_id, so it no longer matches the file name', () => {
-      // Expected: memory_id is protected, as write() protects it
+    it('refuses to change memory_id, so it keeps matching the file name', () => {
       const file = putMemory('MEM-TS-001-one')
-      writer.update('MEM-TS-001-one', { memory_id: 'MEM-TS-002-two' })
-      expect(read(file)).toContain('memory_id: MEM-TS-002-two')
-      expect(() => writer.update('MEM-TS-002-two', {})).toThrow(
-        'Memory not found: MEM-TS-002-two'
-      )
+      const before = read(file)
+      expect(() =>
+        writer.update('MEM-TS-001-one', { memory_id: 'MEM-TS-002-two' })
+      ).toThrow('Invalid changes: key "memory_id" cannot be changed')
+      expect(read(file)).toBe(before)
     })
 
     it('throws for an unknown ID, with and without a memory folder', () => {
