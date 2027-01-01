@@ -119,11 +119,11 @@ describe('memory/writer front matter', () => {
       expect(() => yaml.load(text)).toThrow()
     })
 
-    it('DEFECT: a newline is written as it is inside the quotes', () => {
-      // Expected: \n, so that the value stays on one line
-      const text = serialize({ key: 'one\ntwo' })
-      expect(text).toBe('key: "one\ntwo"')
-      expect(yaml.load(text)).toEqual({ key: 'one two' })
+    it('a newline is refused, as it would be written as it is', () => {
+      expect(() => serialize({ key: 'one\ntwo' })).toThrow(
+        'Invalid memory: frontmatter key "key" must not hold a line break'
+      )
+      expect(fs.existsSync(file)).toBe(false)
     })
   })
 
@@ -154,9 +154,11 @@ describe('memory/writer front matter', () => {
       )
     })
 
-    it('DEFECT: an array item with a newline is not quoted', () => {
-      // Expected: quotes, as for a plain string with a newline
-      expect(serialize({ a: ['one\ntwo'] })).toBe('a:\n  - one\ntwo')
+    it('an array item with a newline is refused', () => {
+      expect(() => serialize({ a: ['one\ntwo'] })).toThrow(
+        'Invalid memory: frontmatter key "a" must not hold a line break'
+      )
+      expect(fs.existsSync(file)).toBe(false)
     })
 
     it('DEFECT: a nested object is written as [object Object]', () => {
@@ -351,30 +353,39 @@ describe('memory/writer front matter', () => {
       expect(roundTrip({ a: '', b: 1 })).toBe('a: []\nb: 1')
     })
 
-    it('DEFECT: the text after a newline is lost', () => {
-      // Expected: both lines are kept
-      expect(roundTrip({ a: 'one\ntwo', b: ['three\nfour', 'five'] })).toBe(
-        'a: "\\"one"\nb:\n  - three'
+    it('a value with a newline is refused, so no text after it is lost', () => {
+      const written = serialize({ a: 'one', b: ['three'] })
+      expect(() => update({ a: 'one\ntwo' })).toThrow(
+        'Invalid changes: key "a" must not hold a line break'
       )
+      expect(() => update({ b: ['three\nfour', 'five'] })).toThrow(
+        'Invalid changes: key "b" must not hold a line break'
+      )
+      expect(update().split('success_count: 0\n')[1]).toBe(written)
     })
 
-    it('DEFECT: a line inside a value can set another key', () => {
-      // Expected: the status stays draft
-      serialize({ a: 'one\nstatus: verified\ntwo' })
-      expect(read()).toContain('\nstatus: draft\n')
+    it('a line inside a value cannot set another key', () => {
+      const a = 'one\nstatus: verified\ntwo'
+      expect(() => serialize({ a })).toThrow('must not hold a line break')
+      expect(fs.existsSync(file)).toBe(false)
+
+      serialize({ a: 'one' })
+      expect(() => update({ a })).toThrow('must not hold a line break')
       const text = update()
-      expect(text).toContain('\nstatus: verified\n')
-      expect(text).not.toContain('draft')
+      expect(text).toContain('\nstatus: draft\n')
+      expect(text).not.toContain('verified\n')
     })
 
-    it('DEFECT: a line --- inside a value ends the front matter', () => {
-      // Expected: later keys stay in the front matter
-      serialize({ a: 'one\n---\ntwo', b: 'kept' })
-      writer.update(ID, {})
-      const [, front, ...rest] = read().split('---\n')
-      expect(front).toContain('a: "\\"one"\n')
-      expect(front).not.toContain('b: kept')
-      expect(rest.join('---\n')).toBe('\ntwo"\nb: kept\n---\n\nBody\n')
+    it('a line --- inside a value cannot end the front matter', () => {
+      const a = 'one\n---\ntwo'
+      expect(() => serialize({ a, b: 'kept' })).toThrow(
+        'must not hold a line break'
+      )
+      expect(fs.existsSync(file)).toBe(false)
+
+      serialize({ a: 'one', b: 'kept' })
+      expect(() => update({ a })).toThrow('must not hold a line break')
+      expect(update().split('success_count: 0\n')[1]).toBe('a: one\nb: kept')
     })
 
     it('DEFECT: an empty array item is lost, with every item after it', () => {

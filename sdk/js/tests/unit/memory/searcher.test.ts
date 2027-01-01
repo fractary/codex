@@ -310,14 +310,16 @@ describe('memory/searcher', () => {
       expect(result!.entry.frontmatter).toEqual({ id: 'old', type: 'pattern' })
     })
 
-    // Expected: type is read as memory_type, as id is accepted for memory_id.
-    it('DEFECT: an entry that says type is missed by a search for that type', () => {
+    // type is read as memory_type, as id is accepted for memory_id.
+    it('should find an entry that says type in a search for that type', () => {
       writeFile(
         `${MEMORY_DIR}/pattern/old.md`,
         '---\nid: old\ntype: pattern\n---\n'
       )
 
-      expect(searcher.search({ memory_type: 'pattern' })).toEqual([])
+      const [result] = searcher.search({ memory_type: 'pattern' })
+      expect(result!.entry.frontmatter).toEqual({ id: 'old', type: 'pattern' })
+      expect(searcher.search({ memory_type: 'convention' })).toEqual([])
     })
 
     // Expected: [modules, paths] is a list, so only whole tags match.
@@ -452,24 +454,27 @@ describe('memory/searcher', () => {
       expect(scoreOf(lines, { text: 'unrelated' })).toBe(30)
     })
 
-    // Expected: the title is compared as text, or the entry is skipped.
-    it('DEFECT: a title of digits only makes every text search throw', () => {
+    // The title is read as a number, so it scores nothing.
+    it('should return an entry with a title of digits only in a text search', () => {
       writeLocal('a', ['title: 404'])
       writeLocal('b', ['title: Build fails on missing module'])
 
-      expect(() => searcher.search({ text: 'module' })).toThrow(TypeError)
-      expect(found()).toEqual(['a', 'b'])
+      const results = searcher.search({ text: 'module' })
+      expect(
+        results.map(r => [r.entry.frontmatter.memory_id, r.score])
+      ).toEqual([
+        ['b', 15],
+        ['a', 10],
+      ])
     })
 
-    // Expected: a single value or an inline list is read as a list.
+    // A single value or an inline list is read as a text, so it scores nothing.
     it.each([
       'symptoms: [no module]',
       'symptoms: no module',
       'keywords: [module]',
-    ])('DEFECT: %s makes every text search throw', line => {
-      writeLocal('a', [line])
-
-      expect(() => searcher.search({ text: 'module' })).toThrow(TypeError)
+    ])('should return an entry with %s in a text search', line => {
+      expect(scoreOf([line], { text: 'module' })).toBe(10)
     })
   })
 
@@ -625,8 +630,8 @@ describe('memory/searcher', () => {
       expect(result!.entry.frontmatter.title).toBe('After')
     })
 
-    // Expected: a rebuild, as the index holds the mtime of every entry.
-    it('DEFECT: a changed file whose mtime is older than the index is missed', () => {
+    // The index holds the mtime of every entry.
+    it('should rebuild when a changed file has an mtime older than the index', () => {
       const file = writeLocal('a', ['title: Before'])
       searcher.search({})
 
@@ -635,22 +640,18 @@ describe('memory/searcher', () => {
       fs.utimesSync(file, changed, changed)
 
       const [result] = searcher.search({})
-      expect(result!.entry.frontmatter.title).toBe('Before')
-      expect(result!.entry.mtime).toBe(OLD.toISOString())
+      expect(result!.entry.frontmatter.title).toBe('After')
+      expect(result!.entry.mtime).toBe(changed.toISOString())
     })
 
-    // Expected: a rebuild without the entry, as the comment in the code says.
-    it('DEFECT: a removed file is still returned', () => {
+    it('should rebuild without the entry when a file is removed', () => {
       const file = writeLocal('a')
       writeLocal('b')
       searcher.search({})
 
       fs.rmSync(file)
-      expect(found()).toEqual(['a', 'b'])
-
-      // It goes away only when something else causes a rebuild.
-      writeLocal('c')
-      expect(found()).toEqual(['b', 'c'])
+      expect(found()).toEqual(['b'])
+      expect(readIndex().entries).toHaveLength(1)
     })
 
     // Expected: a file that is not an entry does not make the index stale.
@@ -675,17 +676,48 @@ describe('memory/searcher', () => {
       }
     )
 
-    // Expected: a rebuild, as for an index that is not JSON.
-    it('DEFECT: an index file without entries makes the search throw', () => {
+    // A rebuild, as for an index that is not JSON.
+    it('should rebuild when the index file has no entries', () => {
       writeLocal('a')
       fs.mkdirSync(path.dirname(indexPath), { recursive: true })
       fs.writeFileSync(indexPath, '{}')
 
-      expect(() => searcher.search({})).toThrow(TypeError)
+      expect(found()).toEqual(['a'])
+      expect(readIndex().entries).toHaveLength(1)
     })
 
-    // Expected: an index of another version is rebuilt.
-    it('DEFECT: the version of the stored index is not checked', () => {
+    it.each([
+      ['an item that is null', [null]],
+      [
+        'an item with no path',
+        [{ mtime: 'x', source: 'local', frontmatter: {} }],
+      ],
+      [
+        'an item with no front matter',
+        [{ file_path: 'x', mtime: 'x', source: 'local' }],
+      ],
+      [
+        'front matter that is a list',
+        [{ file_path: 'x', mtime: 'x', source: 'local', frontmatter: [] }],
+      ],
+    ])('should rebuild when the stored index has %s', (_name, entries) => {
+      writeLocal('a')
+      fs.mkdirSync(path.dirname(indexPath), { recursive: true })
+      fs.writeFileSync(
+        indexPath,
+        JSON.stringify({
+          version: 1,
+          built_at: new Date().toISOString(),
+          entries,
+        })
+      )
+
+      expect(found()).toEqual(['a'])
+      expect(searcher.search({ text: 'a' })).toHaveLength(1)
+      expect(readIndex().entries).toHaveLength(1)
+    })
+
+    it('should rebuild when the stored index has another version', () => {
       writeLocal('a')
       searcher.search({})
       markIndex()
@@ -694,7 +726,8 @@ describe('memory/searcher', () => {
         JSON.stringify({ ...readIndex(), version: 999 })
       )
 
-      expect(indexWasReused()).toBe(true)
+      expect(indexWasReused()).toBe(false)
+      expect(readIndex().version).toBe(1)
     })
 
     it('should still return results when the index cannot be written', () => {
@@ -744,9 +777,7 @@ describe('memory/searcher', () => {
   })
 
   describe('invalidateIndex', () => {
-    // The method calls require('fs'). The test runner provides require in a
-    // module, so this does not show what the built ES module does.
-    it('should remove the index file here, and leave the entries', () => {
+    it('should remove the index file, and leave the entries', () => {
       const file = writeLocal('a')
       searcher.search({})
       expect(fs.existsSync(indexPath)).toBe(true)

@@ -5,7 +5,12 @@
  * gives the same entries and scores in both.
  */
 
-import { type MemoryFrontmatter, type MemorySearchQuery } from './types.js'
+import {
+  type MemoryFrontmatter,
+  type MemorySearchQuery,
+  type MemoryType,
+  MEMORY_TYPE_PREFIXES,
+} from './types.js'
 
 /**
  * Throw when the statuses of a query are given and are not a list
@@ -21,24 +26,66 @@ export function checkStatuses(statuses: unknown): void {
 }
 
 /**
+ * Type of an entry. An old entry may have only the legacy key type, which
+ * counts when it names a memory type.
+ *
+ * A key with no value is parsed as an empty list, which String() turns into
+ * an empty text.
+ */
+export function memoryTypeOf(fm: MemoryFrontmatter): MemoryType | undefined {
+  if (String(fm.memory_type ?? '') !== '') return fm.memory_type
+  return (Object.keys(MEMORY_TYPE_PREFIXES) as MemoryType[]).find(
+    type => type === fm.type
+  )
+}
+
+/**
+ * Check if a field holds a value
+ *
+ * The parser can give a number or a boolean where a list is expected. Those
+ * hold nothing. A text holds each part of itself.
+ */
+function holds(field: unknown, value: string): boolean {
+  if (typeof field !== 'string' && !Array.isArray(field)) return false
+  return field.includes(value)
+}
+
+/**
+ * A field as a lower-case text, empty when it is not a text
+ */
+function lowerText(field: unknown): string {
+  return typeof field === 'string' ? field.toLowerCase() : ''
+}
+
+/**
+ * The texts of a list in lower case, none when the field is not a list
+ */
+function lowerTexts(field: unknown): string[] {
+  if (!Array.isArray(field)) return []
+  return field
+    .filter((item): item is string => typeof item === 'string')
+    .map(item => item.toLowerCase())
+}
+
+/**
  * Check an entry against the filters of a query
  */
 export function matchesQuery(
   fm: MemoryFrontmatter,
   query: MemorySearchQuery
 ): boolean {
-  if (query.memory_type && fm.memory_type !== query.memory_type) return false
+  if (query.memory_type && memoryTypeOf(fm) !== query.memory_type) return false
   if (query.category && fm.category !== query.category) return false
   if (query.phase) {
     const phases = fm.phases || (fm.phase ? [fm.phase] : [])
-    if (!phases.includes(query.phase)) return false
+    if (!holds(phases, query.phase)) return false
   }
   if (query.agent) {
     const agents = fm.agents || (fm.agent ? [fm.agent] : [])
-    if (!agents.includes(query.agent)) return false
+    if (!holds(agents, query.agent)) return false
   }
   if (query.tags && query.tags.length > 0) {
-    if (!fm.tags || !query.tags.some(t => fm.tags!.includes(t))) return false
+    if (!query.tags.some(t => holds(fm.tags, t))) return false
   }
   if (query.status && fm.status !== query.status) return false
   if (query.statuses !== undefined) {
@@ -71,7 +118,7 @@ export function relevanceScore(
   // Agent match boost (20 points)
   if (query.agent) {
     const agents = fm.agents || (fm.agent ? [fm.agent] : [])
-    if (agents.includes(query.agent)) {
+    if (holds(agents, query.agent)) {
       score += 20
     }
   }
@@ -79,7 +126,7 @@ export function relevanceScore(
   // Phase match boost (10 points)
   if (query.phase) {
     const phases = fm.phases || (fm.phase ? [fm.phase] : [])
-    if (phases.includes(query.phase)) {
+    if (holds(phases, query.phase)) {
       score += 10
     }
   }
@@ -93,31 +140,25 @@ export function relevanceScore(
 
     // Symptom match (15 points)
     if (
-      fm.symptoms &&
-      fm.symptoms.some(
-        s =>
-          s.toLowerCase().includes(queryLower) ||
-          queryLower.includes(s.toLowerCase())
+      lowerTexts(fm.symptoms).some(
+        s => s.includes(queryLower) || queryLower.includes(s)
       )
     ) {
       score += 15
     }
 
     // Keyword match (5 points)
-    if (
-      fm.keywords &&
-      fm.keywords.some(k => queryLower.includes(k.toLowerCase()))
-    ) {
+    if (lowerTexts(fm.keywords).some(k => queryLower.includes(k))) {
       score += 5
     }
 
     // Description match (8 points)
-    if (fm.description && fm.description.toLowerCase().includes(queryLower)) {
+    if (lowerText(fm.description).includes(queryLower)) {
       score += 8
     }
 
     // Title match (5 points)
-    if (fm.title && fm.title.toLowerCase().includes(queryLower)) {
+    if (lowerText(fm.title).includes(queryLower)) {
       score += 5
     }
   }

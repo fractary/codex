@@ -86,6 +86,8 @@ export interface MemoryFrontmatter {
 
   // Legacy compatibility
   id?: string
+  /** Read as memory_type when that is missing and this names a memory type */
+  type?: string
   verified?: boolean
   phase?: string
   agent?: string
