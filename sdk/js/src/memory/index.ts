@@ -6,7 +6,7 @@
  *
  * @example
  * ```typescript
- * import { MemoryCommitReader, MemorySearcher, MemoryWriter } from '@fractary/codex/memory'
+ * import { MemoryCommitReader, MemorySearcher, MemoryWriter } from '@fractary/codex'
  *
  * // Search for relevant memories
  * const searcher = new MemorySearcher('/path/to/project')

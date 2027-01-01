@@ -558,20 +558,24 @@ describe('memory/writer', () => {
       expect(result.memory_id).toBeUndefined()
     })
 
-    it('DEFECT: write() throws when an existing memory has symptoms as an inline list', () => {
-      // Expected: the inline list is read as a list, or the entry is passed over
+    it('passes over symptoms of an existing memory that are an inline list', () => {
+      // The inline list is read as a text, so there is nothing to compare
       putMemory('MEM-TS-001-inline', ['symptoms: [slow, stuck]'])
-      expect(() =>
-        writer.write(options({ frontmatter: { symptoms: ['slow'] } }))
-      ).toThrow(TypeError)
+      const result = writer.write(
+        options({ frontmatter: { symptoms: ['slow'] } })
+      )
+      expect(result.deduplicated).toBe(false)
+      expect(fs.existsSync(result.file_path)).toBe(true)
     })
 
-    it('DEFECT: write() throws when an existing title looks like a number', () => {
-      // Expected: a title stays a string
+    it('passes over an existing title that looks like a number', () => {
+      // The title is read as a number, so there is nothing to compare
       writer.write(options({ title: '404' }))
-      expect(() =>
-        writer.write(options({ frontmatter: { title: 'Not found' } }))
-      ).toThrow(TypeError)
+      const result = writer.write(
+        options({ frontmatter: { title: 'Not found' } })
+      )
+      expect(result.deduplicated).toBe(false)
+      expect(fs.existsSync(result.file_path)).toBe(true)
     })
   })
 
@@ -764,8 +768,6 @@ describe('memory/writer', () => {
   })
 
   describe('index file', () => {
-    // The test runner supplies require(), so invalidateIndex() works here.
-    // This says nothing about plain ESM, where require() is not defined.
     it('is removed by write()', () => {
       writer.write(options())
       expect(fs.existsSync(path.dirname(indexPath))).toBe(true)
@@ -804,17 +806,16 @@ describe('memory/writer', () => {
       expect(fs.existsSync(indexPath)).toBe(false)
     })
 
-    it('DEFECT: write() reports a deleted memory as the duplicate', () => {
-      // Expected: a new file; the index kept by the second write is out of date
+    it('write() does not report a deleted memory as the duplicate', () => {
+      // The index kept by the second write is out of date
       const frontmatter = { category: 'build' }
       const first = writer.write(options({ frontmatter }))
       writer.write(options({ frontmatter }))
       fs.rmSync(first.file_path)
 
       const third = writer.write(options({ frontmatter }))
-      expect(third.deduplicated).toBe(true)
-      expect(third.file_path).toBe(first.file_path)
-      expect(fs.existsSync(third.file_path)).toBe(false)
+      expect(third.deduplicated).toBe(false)
+      expect(fs.existsSync(third.file_path)).toBe(true)
     })
   })
 })

@@ -6,7 +6,7 @@
  *
  * @example
  * ```typescript
- * import { TypeRegistry, BUILT_IN_TYPES } from '@fractary/codex/types'
+ * import { TypeRegistry, BUILT_IN_TYPES } from '@fractary/codex'
  *
  * // Create a registry with built-in types
  * const registry = new TypeRegistry()

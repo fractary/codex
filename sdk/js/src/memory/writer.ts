@@ -34,6 +34,7 @@ import {
 import { MemorySearcher } from './searcher.js'
 import { MemoryCommitReader } from './commit-reader.js'
 import { parseFrontmatter } from './frontmatter.js'
+import { memoryTypeOf } from './query.js'
 
 /**
  * Sanitize a string for use in filenames
@@ -110,16 +111,26 @@ function getNextSequence(typeDir: string, prefix: string): number {
 }
 
 /**
+ * Check for a list of texts. The parser reads an inline list as one text.
+ */
+function isTextList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === 'string')
+}
+
+/**
  * Calculate similarity between two memories for deduplication
+ *
+ * A title that is not a text, or symptoms that are not a list of texts, are
+ * passed over as if they were missing.
  */
 function calculateSimilarity(existing: MemoryFrontmatter, newEntry: Partial<MemoryFrontmatter>): number {
   let score = 0
   let factors = 0
 
   // Title similarity (Jaccard on words)
-  if (existing.title && newEntry.title) {
+  if (existing.title && newEntry.title && typeof existing.title === 'string' && typeof newEntry.title === 'string') {
     const existingWords = new Set(existing.title.toLowerCase().split(/\s+/))
-    const newWords = new Set(newEntry.title!.toLowerCase().split(/\s+/))
+    const newWords = new Set(newEntry.title.toLowerCase().split(/\s+/))
     const intersection = [...existingWords].filter(w => newWords.has(w)).length
     const union = new Set([...existingWords, ...newWords]).size
     score += union > 0 ? intersection / union : 0
@@ -127,9 +138,9 @@ function calculateSimilarity(existing: MemoryFrontmatter, newEntry: Partial<Memo
   }
 
   // Symptom overlap
-  if (existing.symptoms && newEntry.symptoms) {
+  if (isTextList(existing.symptoms) && isTextList(newEntry.symptoms)) {
     const existingSymptoms = new Set(existing.symptoms.map(s => s.toLowerCase()))
-    const newSymptoms = new Set(newEntry.symptoms!.map(s => s.toLowerCase()))
+    const newSymptoms = new Set(newEntry.symptoms.map(s => s.toLowerCase()))
     const intersection = [...existingSymptoms].filter(s => newSymptoms.has(s)).length
     const union = new Set([...existingSymptoms, ...newSymptoms]).size
     score += union > 0 ? intersection / union : 0
@@ -143,8 +154,9 @@ function calculateSimilarity(existing: MemoryFrontmatter, newEntry: Partial<Memo
   }
 
   // Memory type match
-  if (existing.memory_type && newEntry.memory_type) {
-    score += existing.memory_type === newEntry.memory_type ? 1 : 0
+  const existingType = memoryTypeOf(existing)
+  if (existingType && newEntry.memory_type) {
+    score += existingType === newEntry.memory_type ? 1 : 0
     factors++
   }
 
@@ -200,6 +212,53 @@ interface CheckedProposal {
 
 function invalidProposal(reason: string): Error {
   return new Error(`Invalid proposal: ${reason}`)
+}
+
+/**
+ * Check if the text written for a value, or for an item of a list, holds a
+ * line break
+ *
+ * The serializer turns any value into text, so a list inside a list can hold
+ * one too.
+ */
+function holdsLineBreak(value: unknown): boolean {
+  const items: unknown[] = Array.isArray(value) ? value : [value]
+  return items.some(item => LINE_BREAK.test(String(item)))
+}
+
+/**
+ * Throw when a key or a value of a new memory holds a line break
+ *
+ * The serializer writes a line break as it is, so the text after it would be
+ * read as another key, or as the end of the front matter.
+ */
+function checkMemoryLines({ memory_type, title, description, frontmatter }: MemoryWriteOptions): void {
+  for (const [key, value] of Object.entries({ memory_type, title, description })) {
+    if (holdsLineBreak(value)) throw new Error(`Invalid memory: ${key} must not hold a line break`)
+  }
+  for (const [key, value] of Object.entries(frontmatter)) {
+    if (LINE_BREAK.test(key)) {
+      throw new Error(`Invalid memory: the name of frontmatter key ${JSON.stringify(key)} must not hold a line break`)
+    }
+    if (holdsLineBreak(value)) {
+      throw new Error(`Invalid memory: frontmatter key "${key}" must not hold a line break`)
+    }
+  }
+}
+
+/**
+ * Throw when a change of update() could not be read back as the key it names,
+ * or holds a line break
+ */
+function checkChanges(changes: Partial<MemoryFrontmatter>): void {
+  for (const [key, value] of Object.entries(changes)) {
+    if (!READABLE_KEY.test(key)) {
+      throw new Error(`Invalid changes: key ${JSON.stringify(key)} must hold only letters, digits and underscores, and not start with a digit`)
+    }
+    if (holdsLineBreak(value)) {
+      throw new Error(`Invalid changes: key "${key}" must not hold a line break`)
+    }
+  }
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -278,10 +337,7 @@ function checkProposalFrontmatter(value: unknown): Record<string, unknown> {
     if (PROPOSAL_REFUSED_KEYS.has(key) || key.startsWith('origin_')) {
       throw invalidProposal(`frontmatter must not name the key "${key}"`)
     }
-    // The serializer turns any value into text, so a list inside a list can
-    // hold a line break too
-    const items: unknown[] = Array.isArray(field) ? field : [field]
-    if (items.some(item => LINE_BREAK.test(String(item)))) {
+    if (holdsLineBreak(field)) {
       throw invalidProposal(`frontmatter key "${key}" must not hold a line break`)
     }
   }
@@ -412,13 +468,13 @@ function buildProposalText(proposal: CheckedProposal, memoryId: string): string 
  * would make it throw
  */
 function comparableFields(fm: Partial<Record<keyof MemoryFrontmatter, unknown>>): Partial<MemoryFrontmatter> {
-  const { title, symptoms, category, memory_type } = fm
+  const { title, symptoms, category } = fm
   return {
     title: typeof title === 'string' ? title : undefined,
     // Two empty lists would score 0, so an empty list is left out
-    symptoms: Array.isArray(symptoms) && symptoms.length > 0 && symptoms.every(s => typeof s === 'string') ? symptoms : undefined,
+    symptoms: isTextList(symptoms) && symptoms.length > 0 ? symptoms : undefined,
     category: typeof category === 'string' ? category : undefined,
-    memory_type: memory_type as MemoryType,
+    memory_type: memoryTypeOf(fm as MemoryFrontmatter),
   }
 }
 
@@ -446,6 +502,9 @@ export class MemoryWriter {
     if (options.proposal !== undefined) return this.writeProposal(options)
 
     const { memory_type, title, description, body, frontmatter } = options
+
+    // Before the duplicate check, which can write the index file
+    checkMemoryLines(options)
 
     // Check for duplicates
     const dupResult = this.checkDuplicate(frontmatter, memory_type)
@@ -507,8 +566,13 @@ export class MemoryWriter {
 
   /**
    * Update an existing memory's frontmatter
+   *
+   * Throws when a change has a key that would not be read back, or a value
+   * that holds a line break.
    */
   update(memoryId: string, changes: Partial<MemoryFrontmatter>): void {
+    checkChanges({ ...changes })
+
     const filePath = this.findMemoryFile(memoryId)
     if (!filePath) {
       throw new Error(`Memory not found: ${memoryId}`)
@@ -748,7 +812,7 @@ export class MemoryWriter {
     // An old entry may have only the legacy id
     const idOf = (fm: MemoryFrontmatter): string => String(fm.memory_id ?? '') || String(fm.id ?? '')
     const isSimilar = (fm: MemoryFrontmatter): boolean => {
-      if (fm.memory_type !== memory_type) return false
+      if (memoryTypeOf(fm) !== memory_type) return false
       const existing = comparableFields(fm)
       // With no title to compare, the type alone would make it a duplicate
       if (!existing.title) return false

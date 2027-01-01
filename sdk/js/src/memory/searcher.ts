@@ -8,7 +8,7 @@
  * Based on SPEC-00034: Codex Memory System.
  */
 
-import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, mkdirSync } from 'fs'
+import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, mkdirSync, unlinkSync } from 'fs'
 import { join, dirname } from 'path'
 import {
   type MemoryConfig,
@@ -20,6 +20,38 @@ import {
 } from './types.js'
 import { parseFrontmatter } from './frontmatter.js'
 import { checkStatuses, matchesQuery, relevanceScore } from './query.js'
+
+/** Version of the index file. An index of another version is rebuilt */
+const INDEX_VERSION = 1
+
+/**
+ * Check that an item of the stored index has the parts a search reads
+ */
+function isIndexEntry(entry: unknown): entry is MemoryIndexEntry {
+  if (typeof entry !== 'object' || entry === null) return false
+  const { file_path, mtime, source, frontmatter } = entry as Partial<MemoryIndexEntry>
+  return (
+    typeof file_path === 'string' &&
+    typeof mtime === 'string' &&
+    typeof source === 'string' &&
+    typeof frontmatter === 'object' && frontmatter !== null && !Array.isArray(frontmatter)
+  )
+}
+
+/**
+ * Read the stored index, or null when there is none that can be used
+ */
+function readIndex(indexPath: string): MemoryIndex | null {
+  if (!existsSync(indexPath)) return null
+  try {
+    const index = JSON.parse(readFileSync(indexPath, 'utf-8')) as Partial<MemoryIndex> | null
+    if (index?.version !== INDEX_VERSION || !Array.isArray(index.entries)) return null
+    if (!index.entries.every(isIndexEntry)) return null
+    return index as MemoryIndex
+  } catch {
+    return null
+  }
+}
 
 /**
  * Recursively find all .md files in a directory
@@ -128,17 +160,9 @@ export class MemorySearcher {
     const indexPath = join(this.projectRoot, this.config.cacheDir, 'memory-index.json')
 
     // Try to load existing index
-    let existingIndex: MemoryIndex | null = null
-    if (existsSync(indexPath)) {
-      try {
-        const raw = readFileSync(indexPath, 'utf-8')
-        existingIndex = JSON.parse(raw) as MemoryIndex
-      } catch {
-        existingIndex = null
-      }
-    }
+    const existingIndex = readIndex(indexPath)
 
-    // Check if any memory file is newer than the index
+    // Check if any memory file was added, changed or removed since
     const memoryDir = join(this.projectRoot, this.config.memoryDir)
     const localFiles = findMarkdownFiles(memoryDir)
     const syncedFiles = findSyncedMemoryFiles(join(this.projectRoot, this.config.cacheDir))
@@ -154,28 +178,27 @@ export class MemorySearcher {
   }
 
   /**
-   * Check if the index is stale (any source file newer than index)
+   * Check if the index is stale (any source file added, changed or removed)
    */
   private isIndexStale(index: MemoryIndex, localFiles: string[], syncedFilePaths: string[]): boolean {
     const indexTime = new Date(index.built_at).getTime()
-    const allFiles = [...localFiles, ...syncedFilePaths]
+    const allFiles = new Set([...localFiles, ...syncedFilePaths])
+    const indexedMtimes = new Map(index.entries.map(e => [e.file_path, e.mtime]))
 
     for (const file of allFiles) {
       try {
         const stat = statSync(file)
         if (stat.mtimeMs > indexTime) return true
+        // Added, or changed with an mtime older than the index
+        if (stat.mtime.toISOString() !== indexedMtimes.get(file)) return true
       } catch {
-        // File may have been removed
+        // Removed since the files were listed
+        return true
       }
     }
 
-    // Also check if files were added or removed
-    const indexedPaths = new Set(index.entries.map(e => e.file_path))
-    for (const file of allFiles) {
-      if (!indexedPaths.has(file)) return true
-    }
-
-    return false
+    // Removed
+    return [...indexedMtimes.keys()].some(file => !allFiles.has(file))
   }
 
   /**
@@ -201,7 +224,7 @@ export class MemorySearcher {
     }
 
     const index: MemoryIndex = {
-      version: 1,
+      version: INDEX_VERSION,
       built_at: new Date().toISOString(),
       entries,
     }
@@ -249,7 +272,6 @@ export class MemorySearcher {
     const indexPath = join(this.projectRoot, this.config.cacheDir, 'memory-index.json')
     try {
       if (existsSync(indexPath)) {
-        const { unlinkSync } = require('fs')
         unlinkSync(indexPath)
       }
     } catch {

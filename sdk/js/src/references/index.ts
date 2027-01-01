@@ -8,7 +8,7 @@
  *
  * @example
  * ```typescript
- * import { parseReference, resolveReference, isValidUri } from '@fractary/codex/references'
+ * import { parseReference, resolveReference, isValidUri } from '@fractary/codex'
  *
  * // Parse a URI
  * const parsed = parseReference('codex://fractary/auth-service/docs/oauth.md')
