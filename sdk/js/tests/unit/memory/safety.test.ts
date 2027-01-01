@@ -515,4 +515,207 @@ describe('memory safety', () => {
       expect(new MemorySearcher(root).search(query)).toHaveLength(1)
     })
   })
+
+  describe('protected keys in update()', () => {
+    const ID = 'MEM-PT-001-sample'
+    const HELD = {
+      id: 'old-1',
+      origin_writer: 'writer-1',
+      origin_run_id: '123',
+      origin_step_id: 'step-1',
+      origin_other: 'x: y',
+    }
+    // As the serializer writes them
+    const HELD_LINES = [
+      'id: old-1',
+      'origin_writer: writer-1',
+      'origin_run_id: 123',
+      'origin_step_id: step-1',
+      'origin_other: "x: y"',
+    ]
+    const SAME = Object.entries({ memory_id: ID, ...HELD })
+    const KEYS = SAME.map(([key]) => key)
+
+    function update(id: string, changes: Record<string, unknown>): void {
+      writer.update(id, changes as Partial<MemoryFrontmatter>)
+    }
+
+    function read(file: string): string {
+      return fs.readFileSync(file, 'utf-8')
+    }
+
+    // The ID and origin lines of a file
+    function protectedLines(file: string): string[] {
+      return read(file)
+        .split('\n')
+        .filter(line => /^(memory_id|id|origin_\w+):/.test(line))
+    }
+
+    // Once with no index file, then with one
+    function expectRefused(
+      file: string,
+      changes: Record<string, unknown>,
+      message: string
+    ): void {
+      const index = path.join(root, INDEX_FILE)
+      const id = path.basename(file, '.md')
+      const before = read(file)
+      fs.utimesSync(file, 1000, 1000)
+
+      fs.rmSync(index, { force: true })
+      expect(() => update(id, changes)).toThrow(new Error(message))
+      expect(fs.existsSync(index)).toBe(false)
+
+      fs.mkdirSync(path.dirname(index), { recursive: true })
+      fs.writeFileSync(index, '{}')
+      expect(() => update(id, changes)).toThrow(new Error(message))
+      expect(read(index)).toBe('{}')
+
+      expect(read(file)).toBe(before)
+      expect(fs.statSync(file).mtimeMs).toBe(1000 * 1000)
+      expect(fs.readdirSync(path.dirname(file))).toEqual([path.basename(file)])
+    }
+
+    function refusal(key: string): string {
+      return `Invalid changes: key "${key}" cannot be changed`
+    }
+
+    function writeProposal() {
+      const origin = { writer: 'writer-1', run_id: 'run-1', step_id: 'step-1' }
+      return writer.write(options({ proposal: { origin } }))
+    }
+
+    describe.each(KEYS)('%s that the file holds', key => {
+      it.each([
+        ['another value', 'other'],
+        ['an empty text', ''],
+        ['another number', 124],
+        ['undefined', undefined],
+        ['null', null],
+        ['a list', ['other']],
+        ['a list of the same text', [Object.fromEntries(SAME)[key]]],
+        ['an object', { a: 1 }],
+      ])('should not be changed to %s', (_name, value) => {
+        const file = put(ID, HELD_LINES)
+        expectRefused(file, { [key]: value }, refusal(key))
+      })
+    })
+
+    it.each(KEYS.filter(key => key !== 'memory_id'))(
+      'should not add %s to an entry that has only memory_id',
+      key => {
+        const file = put(ID, ['status: draft'])
+        expectRefused(file, { [key]: 'x' }, refusal(key))
+        // The text that a missing value would be compared as
+        expectRefused(file, { [key]: 'undefined' }, refusal(key))
+      }
+    )
+
+    it('should not take a list that the file holds for the text of its item', () => {
+      // Written as one text, the list would become another value
+      const file = put(ID, ['origin_writer:', '  - a'])
+      expectRefused(file, { origin_writer: 'a' }, refusal('origin_writer'))
+    })
+
+    it('should not add memory_id to an entry that has only id', () => {
+      const file = put(ID, ['status: draft'], 'id')
+      expectRefused(file, { memory_id: ID }, refusal('memory_id'))
+    })
+
+    it('should write nothing when an allowed change comes with a refused one', () => {
+      const file = put(ID, ['status: draft'])
+      const status = 'verified'
+      expectRefused(
+        file,
+        { status, origin_writer: 'x' },
+        refusal('origin_writer')
+      )
+      expectRefused(file, { memory_id: 'x', status }, refusal('memory_id'))
+    })
+
+    it('should be checked after line breaks and keys, and after the file is found', () => {
+      const file = put(ID, HELD_LINES)
+      expectRefused(
+        file,
+        { memory_id: 'other', category: 'a\nb' },
+        'Invalid changes: key "category" must not hold a line break'
+      )
+      expectRefused(
+        file,
+        { origin_writer: 'a\nb' },
+        'Invalid changes: key "origin_writer" must not hold a line break'
+      )
+      expectRefused(
+        file,
+        { memory_id: 'other', 'a-b': 'x' },
+        'Invalid changes: key "a-b" must hold only letters, digits and underscores, and not start with a digit'
+      )
+      expect(() => update('missing', { memory_id: 'other' })).toThrow(
+        'Memory not found: missing'
+      )
+    })
+
+    it.each(SAME)('should accept %s with the value it has', (key, value) => {
+      const file = put(ID, HELD_LINES)
+      const before = protectedLines(file)
+      update(ID, { [key]: value, status: 'unverified' })
+      expect(protectedLines(file)).toEqual(before)
+      expect(read(file)).toContain('\nstatus: unverified\n')
+    })
+
+    it.each([123, '123'])('should accept %j for the text 123', value => {
+      const file = put(ID, HELD_LINES)
+      update(ID, { origin_run_id: value })
+      expect(read(file)).toContain('\norigin_run_id: 123\n')
+    })
+
+    it.each([undefined, null])(
+      'should accept %s for a key with no value',
+      value => {
+        const file = put(ID, ['origin_writer: null'])
+        const keys = KEYS.filter(key => key !== 'memory_id')
+        update(ID, Object.fromEntries(keys.map(key => [key, value])))
+        expect(protectedLines(file)).toEqual([`memory_id: ${ID}`])
+      }
+    )
+
+    it.each([
+      ['a plain entry', () => writer.write(options()).file_path],
+      ['a proposal', () => writeProposal().file_path],
+      ['a legacy entry', () => put('old-1', ['title: Old'], 'id')],
+      ['an entry with each protected key', () => put(ID, HELD_LINES)],
+    ])(
+      'should accept the front matter of %s as a search returns it',
+      (_name, create) => {
+        const file = create()
+        const before = protectedLines(file)
+        const [result] = new MemorySearcher(root).search({})
+        update(path.basename(file, '.md'), {
+          ...result!.entry.frontmatter,
+          status: 'unverified',
+        })
+        expect(protectedLines(file)).toEqual(before)
+        expect(read(file)).toContain('\nstatus: unverified\n')
+      }
+    )
+
+    it('should let a proposal be kept, then deprecated', () => {
+      const { memory_id, file_path } = writeProposal()
+      const lines = [
+        `memory_id: ${memory_id}`,
+        'origin_writer: writer-1',
+        'origin_run_id: run-1',
+        'origin_step_id: step-1',
+      ]
+      expect(protectedLines(file_path)).toEqual(lines)
+
+      update(memory_id, { status: 'unverified' })
+      expect(read(file_path)).toContain('\nstatus: unverified\n')
+      expect(protectedLines(file_path)).toEqual(lines)
+
+      writer.deprecate(memory_id, 'Old', 'MEM-PT-002-new')
+      expect(read(file_path)).toContain('\nstatus: deprecated\n')
+      expect(protectedLines(file_path)).toEqual(lines)
+    })
+  })
 })
