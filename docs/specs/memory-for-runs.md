@@ -5,10 +5,10 @@
 | **Status** | Proposed |
 | **Created** | 2026-12-31 |
 | **Author** | claude-code |
-| **Number** | None yet. The owner gives this spec its number |
+| **Number** | None. The owner left this spec without a number for now (§9) |
 | **Related** | `fractary/faber` `docs/specs/learning-over-time.md`; `SPEC-00026-claude-memory-bridge-and-session-logs.md` |
 
-**On the number.** `docs/specs/` holds `SPEC-00016` and `SPEC-00026`, and three files without a number under `docs/specs/specs/`. The repository writes down no rule for the next number, and the memory module cites SPEC-00034, which is not in the repository (C11). So this file has a name and no number.
+**On the number.** `docs/specs/` holds `SPEC-00016` and `SPEC-00026`, and three files without a number under `docs/specs/specs/`. The repository writes down no rule for the next number, and the memory module cites SPEC-00034, which is not in the repository (C11). So this file has a name and no number. SPEC-00034 has since been found in `fractary/faber` (§9).
 
 ## 1. Why
 
@@ -104,6 +104,8 @@ FABER proposes to turn the harness's own memory off in its runs. So the bridge m
 2. Use the setting, and build only the step that turns a harness file into a draft entry.
 3. Leave the harness's memory as each person's scratch, and write entries with the create skill.
 
+**Chosen on 2027-01-01:** choice 2, once a test shows that the setting works as documented (§9).
+
 SPEC-00026's session logs are a separate matter, and this file changes nothing about them.
 
 ## 6. Risks
@@ -122,10 +124,12 @@ SPEC-00026's session logs are a separate matter, and this file changes nothing a
 - The harness: that the setting moves the folder as documented, and from which settings files it is accepted.
 - Whether anything outside this repository and FABER calls the memory API of the published package.
 - Whether a skill or a script of the plugin archives memory files. C9 covers the SDK, the CLI and the MCP server only.
-- SPEC-00034 was not found, so this file may repeat or contradict it.
+- SPEC-00034 was not found when this file was written. It is in `fractary/faber` (§9), and nobody has yet read it against this file, so this file may repeat or contradict it.
 - FABER's spec was being written on the same day. For FABER's side that file holds. For what Codex provides, this one does.
 
 ## 8. Open questions for the owner
+
+All seven are answered in §9.
 
 1. **The number** of this spec, and where SPEC-00034 is.
 2. **IDs.** Do only proposals get the new form (MR3), or every new entry?
@@ -134,3 +138,28 @@ SPEC-00026's session logs are a separate matter, and this file changes nothing a
 5. **SPEC-00026.** Which of the three choices of §5. And may a person's own session be given other projects' entries that nobody kept for this project?
 6. **Sync.** Do drafts stop crossing to other projects by default (MR7), and from when?
 7. **MCP.** Tools for memory beside the command (MR8)?
+
+## 9. Answers of the owner
+
+Given on 2027-01-01. Question 2 was answered earlier, with the go for MR2 to MR5. Pull request #111 added the tests, and #112 to #115 built MR4, MR5, MR2 and MR3. Nothing else in this section is built.
+
+**To the questions of §8.**
+
+| # | Answer | What follows |
+|---|---|---|
+| 1 | The spec stays without a number for now. SPEC-00034 is in `fractary/faber`, archived at `docs/_archive/specs/SPEC-00034-codex-memory.md` (at `25949d5`) | Nobody has yet read it against this file. At a first look it lists the same four statuses, and does not say what moves an entry from `draft` to `unverified` |
+| 2 | Only proposals get the new form of ID | Built as MR3 (#115). A plain `write()` keeps its sequence numbers |
+| 3 | Yes. A search that names no status will return kept entries only, `unverified` and `verified`. A `draft` or a `deprecated` entry comes back when the query asks for it | In a release marked as breaking, and only after the existing entries were reviewed and given a status. Until then a caller passes `statuses` (MR5, #113) |
+| 4 | `unverified` is the status of an entry that a person kept by merging it. Keeping gets no mark of its own | `verified` stays for an entry that an audit or a person confirmed |
+| 5 | Choice 2 of §5: use the setting, and build only the step that turns a harness file into a draft entry. A person's own session may be given another project's entry when that entry is kept in its own project, marked with the project it came from. It is not given another project's drafts | First a test that the setting works as documented, and of which settings files accept it. If it does not, the choice comes back to the owner |
+| 6 | Yes. Sync will send kept entries only by default | MR7 first ships as a setting with the default "all". The default changes in the same release as the default search (answer 3), after the same review |
+| 7 | Yes, read-only tools: list, show and search, over the same code as the command and after it. No tool that writes an entry | Proposing stays with the writer, behind code |
+
+**To what the work found.** The tests and MR2 to MR5 left four matters for the owner.
+
+| Matter | Answer |
+|---|---|
+| The 49 defects that the tests of #111 pin | First one pull request for the four that can break or mislead a run. One malformed entry makes every search with a text throw. The index is not invalidated in the ES module build, and it misses removed files. A line break in a value given to `update()` can set the status. An entry that says `type:` is missed (C4). Then, as its own pull request and after a check against real entries, `js-yaml` replaces both hand-written parsers and the serializer. It is already a dependency |
+| What `update()` may change | It will refuse a change to `origin_writer`, `origin_run_id`, `origin_step_id` and `memory_id`, on every entry. The status stays free, because keeping and deprecating change it. This alters what an existing method does for those four keys |
+| A process killed while it writes a proposal | Today an empty file can stay at the proposal's path, and a repeat then reports the proposal as written (#115). The writer will write the text under a temporary name and link it to the final name, so that a file at the final name is always whole. Where the file system has no hard links, it writes as it does today |
+| Doc comments that import from a subpath | Three examples in the SDK import from `@fractary/codex/memory`, `@fractary/codex/references` and `@fractary/codex/types`. They will import from `@fractary/codex`, the only path the package exports |
