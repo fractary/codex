@@ -118,11 +118,14 @@ describe('memory safety', () => {
       'description: 404',
       'description: false',
       'description:\n  - module',
-      'symptoms: [no module]',
+      'symptoms: no module',
+      'symptoms: {no: module}',
+      'symptoms:\n  - no: module\n    a: b',
+      'symptoms:\n  - no: [module]',
       'symptoms: 5',
       'symptoms: true',
       'symptoms: null',
-      'keywords: [module]',
+      'keywords: {module: x}',
       'keywords: module',
       'keywords: 5',
     ])('should return an entry with %j, which scores nothing', line => {
@@ -172,11 +175,11 @@ describe('memory safety', () => {
     })
   })
 
-  // The parser gives lists of texts only, so this asks the score itself.
-  it('should score only the texts in a list', () => {
+  // A number or a boolean in a list is compared as its text.
+  it('should pass over the items of a list that have no text', () => {
     const fm = {
-      symptoms: [5, null, 'no module'],
-      keywords: [true, 'module'],
+      symptoms: [{ a: 1 }, null, 'no module'],
+      keywords: [['x'], null, 'module'],
     } as unknown as MemoryFrontmatter
 
     expect(relevanceScore(fm, 'local', { text: 'no module' })).toBe(30)
@@ -184,9 +187,9 @@ describe('memory safety', () => {
 
   describe('stored index', () => {
     it.each([
-      '{"version":1}',
-      '{"version":1,"entries":{}}',
-      '{"version":1,"entries":null}',
+      '{"version":2}',
+      '{"version":2,"entries":{}}',
+      '{"version":2,"entries":null}',
       '{"entries":[]}',
       '[]',
       '5',
@@ -198,7 +201,7 @@ describe('memory safety', () => {
       // With no entry, only the content of the index can cause the rebuild
       expect(new MemorySearcher(root).search({})).toEqual([])
       const index = JSON.parse(fs.readFileSync(indexPath, 'utf-8')) as unknown
-      expect(index).toMatchObject({ version: 1, entries: [] })
+      expect(index).toMatchObject({ version: 2, entries: [] })
     })
 
     it('should be rebuilt when a file is newer, also with the same mtime', () => {
@@ -394,7 +397,9 @@ describe('memory safety', () => {
         ['a value', text],
         ['a list item', ['one', text]],
         ['a list inside a list', [['one', text]]],
-        ['a value that is no text', { toString: () => text }],
+        ['a map', { a: text }],
+        ['a key of a map', { [text]: 'a' }],
+        ['a map in a list in a map', { a: [{ b: text }] }],
       ])('should be refused in %s', (_name, value) => {
         expectRefused(
           { frontmatter: { key: value } as Partial<MemoryFrontmatter> },
@@ -451,7 +456,7 @@ describe('memory safety', () => {
       it('should be refused in a key', () => {
         expectRefused(
           () => writer.update(id, { [text]: 'x' }),
-          `Invalid changes: key ${JSON.stringify(text)} must hold only letters, digits and underscores, and not start with a digit`
+          `Invalid changes: the name of key ${JSON.stringify(text)} must not hold a line break`
         )
       })
 
@@ -459,9 +464,11 @@ describe('memory safety', () => {
         ['a value', text],
         ['a list item', ['one', text]],
         ['a list inside a list', [['one', text]]],
+        ['a map', { a: text }],
+        ['a key of a map', { [text]: 'a' }],
       ])('should be refused in %s', (_name, value) => {
         expectRefused(
-          () => writer.update(id, { category: value as string }),
+          () => writer.update(id, { category: value as unknown as string }),
           'Invalid changes: key "category" must not hold a line break'
         )
       })
@@ -478,13 +485,14 @@ describe('memory safety', () => {
       })
     })
 
-    it.each(['a-b', 'a.b', 'a b', 'a:', '1a', '', 'é', 'a\n'])(
-      'should refuse the key %j',
+    it.each(['a-b', 'a.b', 'a b', 'a:', '1a', '', 'é', '__proto__'])(
+      'should write the key %j',
       key => {
-        expectRefused(
-          () => writer.update(id, { [key]: 'x' }),
-          `Invalid changes: key ${JSON.stringify(key)} must hold only`
-        )
+        writer.update(id, Object.fromEntries([[key, 'x']]))
+
+        const [result] = new MemorySearcher(root).search({})
+        const fm = result!.entry.frontmatter
+        expect(Object.getOwnPropertyDescriptor(fm, key)?.value).toBe('x')
       }
     )
 
@@ -498,21 +506,135 @@ describe('memory safety', () => {
 
       const text = fs.readFileSync(file, 'utf-8')
       expect(text).toContain('\nstatus: unverified\n')
-      expect(text).toContain('\ntags:\n  - two\n  - "x: y"\n')
+      expect(text).toContain("\ntags:\n  - two\n  - 'x: y'\n")
       expect(text).toContain('\nsuccess_count: 2\n')
     })
 
-    it('should still read and update a file that holds a line break already', () => {
+    it('should still read a file that holds a line break already, and not lose its text', () => {
       put(
         'broken',
-        ['title: "one', 'status: verified', 'two"', 'category: a\u2028b'],
+        [
+          'title: "one',
+          'status: verified',
+          'two"',
+          'category: a\u2028b',
+          // Not YAML, so each line is read by itself
+          'note: x: y',
+        ],
         'id'
       )
 
       const query = { status: 'verified' as const }
       expect(new MemorySearcher(root).search(query)).toHaveLength(1)
+      const file = path.join(root, '.fractary/codex/memory/pattern/broken.md')
+      const before = fs.readFileSync(file, 'utf-8')
+      expect(() => writer.update('broken', { severity: 'low' })).toThrow(
+        'holds lines that cannot be read, which an update would lose'
+      )
+      expect(fs.readFileSync(file, 'utf-8')).toBe(before)
+    })
+
+    it('should update such a file when each of its lines is read', () => {
+      put('broken', ['title: "one', 'status: verified', 'note: x: y'], 'id')
+
+      const query = { status: 'verified' as const }
+      expect(new MemorySearcher(root).search(query)).toHaveLength(1)
       writer.update('broken', { severity: 'low' })
       expect(new MemorySearcher(root).search(query)).toHaveLength(1)
+    })
+
+    it('should keep a line of a quoted text in that text', () => {
+      put('broken', ['title: "one', '  status: verified', '  two"'], 'id')
+
+      const query = { status: 'verified' as const }
+      writer.update('broken', { severity: 'low' })
+      expect(new MemorySearcher(root).search(query)).toEqual([])
+      const [result] = new MemorySearcher(root).search({ text: 'two' })
+      expect(result!.entry.frontmatter).toMatchObject({
+        id: 'broken',
+        title: 'one status: verified two',
+        severity: 'low',
+      })
+    })
+  })
+
+  // What YAML cannot hold is refused before anything is read or written
+  describe('values that are not plain data', () => {
+    class Sample {
+      a = 1
+    }
+    const loop: unknown[] = []
+    loop.push({ loop })
+    let deep: unknown = 'x'
+    for (let i = 0; i < 101; i++) deep = [deep]
+    let wide: unknown = 'x'
+    for (let i = 0; i < 20; i++) wide = [wide, wide]
+    // eslint-disable-next-line no-sparse-arrays
+    const sparse = ['a', , 'b']
+
+    const refused: Array<[string, unknown, string]> = [
+      ['a function', () => 'x', 'a function'],
+      ['a symbol', Symbol('x'), 'a symbol'],
+      ['a bigint', 5n, 'a bigint'],
+      ['a date', new Date(0), 'a Date or another instance of a class'],
+      ['an instance', new Sample(), 'a Date or another instance of a class'],
+      ['a Map', new Map(), 'a Date or another instance of a class'],
+      ['a text object', Object('x'), 'a Date or another instance of a class'],
+      ['its own toString', { toString: () => 'x' }, 'a function'],
+      ['a symbol as a key', { [Symbol('x')]: 1 }, 'a symbol'],
+      ['undefined in a list', ['a', undefined], 'undefined'],
+      ['a missing item in a list', sparse, 'undefined'],
+      ['undefined in an object', { a: undefined }, 'undefined'],
+      ['a function far inside', [{ a: [() => 1] }], 'a function'],
+      ['itself', loop, 'a value that holds itself'],
+      ['too many levels', deep, 'more than 100 levels'],
+      ['too many values', wide, 'more than 100000 values'],
+    ]
+
+    it.each(refused)('should be refused: %s', (_name, value, what) => {
+      const reason = `must hold plain data only, not ${what}`
+      const frontmatter = { key: value } as Partial<MemoryFrontmatter>
+      const origin = { writer: 'w', run_id: 'r', step_id: 's' }
+
+      expect(() => writer.write(options({ frontmatter }))).toThrow(
+        new Error(`Invalid memory: frontmatter key "key" ${reason}`)
+      )
+      expect(() =>
+        writer.write(options({ description: value as string }))
+      ).toThrow(new Error(`Invalid memory: description ${reason}`))
+      expect(() =>
+        writer.write(options({ frontmatter, proposal: { origin } }))
+      ).toThrow(new Error(`Invalid proposal: frontmatter key "key" ${reason}`))
+      // Also before the file is looked for
+      expect(() => writer.update('missing', frontmatter)).toThrow(
+        new Error(`Invalid changes: key "key" ${reason}`)
+      )
+      expect(fs.readdirSync(root)).toEqual([])
+    })
+
+    it('should leave a file as it is when update() refuses them', () => {
+      const file = put('a', ['title: A'])
+      const before = fs.readFileSync(file, 'utf-8')
+      const changes = { category: new Date(0) as unknown as string }
+      expect(() => writer.update('a', changes)).toThrow('Invalid changes: ')
+      expect(fs.readFileSync(file, 'utf-8')).toBe(before)
+      expect(fs.readdirSync(root)).toEqual(['.fractary'])
+    })
+
+    it('should accept the same object in two places, and one with no prototype', () => {
+      const shared = { a: ['x'] }
+      const bare = Object.assign(Object.create(null) as object, { b: 1 })
+      const frontmatter = { one: shared, two: [shared], bare }
+      const { file_path } = writer.write(
+        options({ frontmatter: frontmatter as Partial<MemoryFrontmatter> })
+      )
+      expect(fs.readFileSync(file_path, 'utf-8')).not.toContain('&')
+      const [result] = new MemorySearcher(root).search({})
+      expect(result!.entry.frontmatter).toMatchObject({
+        one: { a: ['x'] },
+        two: [{ a: ['x'] }],
+        bare: { b: 1 },
+      })
     })
   })
 
@@ -529,9 +651,9 @@ describe('memory safety', () => {
     const HELD_LINES = [
       'id: old-1',
       'origin_writer: writer-1',
-      'origin_run_id: 123',
+      "origin_run_id: '123'",
       'origin_step_id: step-1',
-      'origin_other: "x: y"',
+      "origin_other: 'x: y'",
     ]
     const SAME = Object.entries({ memory_id: ID, ...HELD })
     const KEYS = SAME.map(([key]) => key)
@@ -633,7 +755,7 @@ describe('memory safety', () => {
       expectRefused(file, { memory_id: 'x', status }, refusal('memory_id'))
     })
 
-    it('should be checked after line breaks and keys, and after the file is found', () => {
+    it('should be checked after what is given, and after the file is found', () => {
       const file = put(ID, HELD_LINES)
       expectRefused(
         file,
@@ -647,8 +769,8 @@ describe('memory safety', () => {
       )
       expectRefused(
         file,
-        { memory_id: 'other', 'a-b': 'x' },
-        'Invalid changes: key "a-b" must hold only letters, digits and underscores, and not start with a digit'
+        { memory_id: 'other', 'a\n': 'x' },
+        'Invalid changes: the name of key "a\\n" must not hold a line break'
       )
       expect(() => update('missing', { memory_id: 'other' })).toThrow(
         'Memory not found: missing'
@@ -665,6 +787,12 @@ describe('memory safety', () => {
 
     it.each([123, '123'])('should accept %j for the text 123', value => {
       const file = put(ID, HELD_LINES)
+      update(ID, { origin_run_id: value })
+      expect(read(file)).toContain("\norigin_run_id: '123'\n")
+    })
+
+    it.each([123, '123'])('should accept %j for the number 123', value => {
+      const file = put(ID, ['origin_run_id: 123'])
       update(ID, { origin_run_id: value })
       expect(read(file)).toContain('\norigin_run_id: 123\n')
     })

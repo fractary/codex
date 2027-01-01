@@ -26,14 +26,65 @@ export function checkStatuses(statuses: unknown): void {
 }
 
 /**
+ * Check for a single value that the JSON of the stored index can hold
+ */
+function isScalar(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isFinite(value)
+  return typeof value === 'string' || typeof value === 'boolean'
+}
+
+/**
+ * Check for a single value, a list of them, or no value
+ *
+ * String() and arithmetic throw on a map with a key such as toString.
+ */
+function isFlat(value: unknown): boolean {
+  const items: unknown[] = Array.isArray(value) ? value : [value]
+  return items.every(item => (item ?? null) === null || isScalar(item))
+}
+
+/**
+ * A field as a text, empty when it has no value or is not flat. An empty list
+ * gives an empty text too.
+ */
+export function textOf(field: unknown): string {
+  return isFlat(field) ? String(field ?? '') : ''
+}
+
+/**
+ * An item of a list as the text it is compared as, or null when it has none
+ *
+ * YAML reads an item such as 404 as a number, and an item such as
+ * "Error: no module" as a map with one key. Both have their text. So has
+ * "TypeError:", a key with no value. A key that holds a list or a map has no
+ * text, because its text in the file is not known.
+ */
+export function itemText(item: unknown): string | null {
+  if (isScalar(item)) return String(item)
+  if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+    return null
+  }
+  const pairs = Object.entries(item)
+  if (pairs.length !== 1) return null
+  const [key, value] = pairs[0]!
+  if (value === null) return `${key}:`
+  return isScalar(value) ? `${key}: ${String(value)}` : null
+}
+
+/**
+ * The texts of a list, none when the field is not a list
+ */
+function textsOf(field: unknown): string[] {
+  if (!Array.isArray(field)) return []
+  return field.map(itemText).filter(text => text !== null)
+}
+
+/**
  * Type of an entry. An old entry may have only the legacy key type, which
  * counts when it names a memory type.
- *
- * A key with no value is parsed as an empty list, which String() turns into
- * an empty text.
  */
 export function memoryTypeOf(fm: MemoryFrontmatter): MemoryType | undefined {
-  if (String(fm.memory_type ?? '') !== '') return fm.memory_type
+  if (textOf(fm.memory_type) !== '') return fm.memory_type
   return (Object.keys(MEMORY_TYPE_PREFIXES) as MemoryType[]).find(
     type => type === fm.type
   )
@@ -42,12 +93,27 @@ export function memoryTypeOf(fm: MemoryFrontmatter): MemoryType | undefined {
 /**
  * Check if a field holds a value
  *
- * The parser can give a number or a boolean where a list is expected. Those
- * hold nothing. A text holds each part of itself.
+ * The parser can give any value where a list is expected. One that is not a
+ * list holds nothing, but a text holds each part of itself.
  */
 function holds(field: unknown, value: string): boolean {
-  if (typeof field !== 'string' && !Array.isArray(field)) return false
-  return field.includes(value)
+  if (typeof field === 'string') return field.includes(value)
+  return textsOf(field).includes(value)
+}
+
+/**
+ * Check if a list field holds a value, or the legacy field for a single value
+ * is that value when there is no list
+ */
+function holdsOrIs(list: unknown, single: unknown, value: string): boolean {
+  return list ? holds(list, value) : single === value
+}
+
+/**
+ * Success count for the score, 0 when it is not a number
+ */
+function successCountOf(fm: MemoryFrontmatter): number {
+  return isFlat(fm.success_count) ? Number(fm.success_count) || 0 : 0
 }
 
 /**
@@ -61,10 +127,7 @@ function lowerText(field: unknown): string {
  * The texts of a list in lower case, none when the field is not a list
  */
 function lowerTexts(field: unknown): string[] {
-  if (!Array.isArray(field)) return []
-  return field
-    .filter((item): item is string => typeof item === 'string')
-    .map(item => item.toLowerCase())
+  return textsOf(field).map(text => text.toLowerCase())
 }
 
 /**
@@ -76,14 +139,8 @@ export function matchesQuery(
 ): boolean {
   if (query.memory_type && memoryTypeOf(fm) !== query.memory_type) return false
   if (query.category && fm.category !== query.category) return false
-  if (query.phase) {
-    const phases = fm.phases || (fm.phase ? [fm.phase] : [])
-    if (!holds(phases, query.phase)) return false
-  }
-  if (query.agent) {
-    const agents = fm.agents || (fm.agent ? [fm.agent] : [])
-    if (!holds(agents, query.agent)) return false
-  }
+  if (query.phase && !holdsOrIs(fm.phases, fm.phase, query.phase)) return false
+  if (query.agent && !holdsOrIs(fm.agents, fm.agent, query.agent)) return false
   if (query.tags && query.tags.length > 0) {
     if (!query.tags.some(t => holds(fm.tags, t))) return false
   }
@@ -108,7 +165,7 @@ export function relevanceScore(
   let score = 0
 
   // Base score from success count (0-40 points)
-  score += Math.min((fm.success_count || 0) * 2, 40)
+  score += Math.min(successCountOf(fm) * 2, 40)
 
   // Verified status bonus (10 points)
   if (fm.status === 'verified' || fm.verified === true) {
@@ -116,19 +173,13 @@ export function relevanceScore(
   }
 
   // Agent match boost (20 points)
-  if (query.agent) {
-    const agents = fm.agents || (fm.agent ? [fm.agent] : [])
-    if (holds(agents, query.agent)) {
-      score += 20
-    }
+  if (query.agent && holdsOrIs(fm.agents, fm.agent, query.agent)) {
+    score += 20
   }
 
   // Phase match boost (10 points)
-  if (query.phase) {
-    const phases = fm.phases || (fm.phase ? [fm.phase] : [])
-    if (holds(phases, query.phase)) {
-      score += 10
-    }
+  if (query.phase && holdsOrIs(fm.phases, fm.phase, query.phase)) {
+    score += 10
   }
 
   // Source priority (local = 10, synced = 5)

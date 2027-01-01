@@ -322,9 +322,26 @@ describe('memory/searcher', () => {
       expect(searcher.search({ memory_type: 'convention' })).toEqual([])
     })
 
-    // Expected: [modules, paths] is a list, so only whole tags match.
-    it('DEFECT: an inline list is matched by any part of its text', () => {
+    it('should match an inline list by whole items only', () => {
       writeLocal('a', ['tags: [modules, paths]'])
+
+      expect(found({ tags: ['modules'] })).toEqual(['a'])
+      expect(found({ tags: ['odul'] })).toEqual([])
+      expect(found({ tags: ['modules, paths'] })).toEqual([])
+    })
+
+    // YAML reads these items as numbers and booleans.
+    it('should match a list item that is no text by its text', () => {
+      writeLocal('a', ['tags:', '  - 404', '  - true', '  -'])
+
+      expect(found({ tags: ['404'] })).toEqual(['a'])
+      expect(found({ tags: ['true'] })).toEqual(['a'])
+      expect(found({ tags: ['null'] })).toEqual([])
+    })
+
+    // Expected: a text in a list field is one item, or no list at all.
+    it('DEFECT: a text in a list field is matched by any part of itself', () => {
+      writeLocal('a', ['tags: modules, paths'])
 
       expect(found({ tags: ['modules'] })).toEqual(['a'])
       expect(found({ tags: ['odul'] })).toEqual(['a'])
@@ -468,13 +485,19 @@ describe('memory/searcher', () => {
       ])
     })
 
-    // A single value or an inline list is read as a text, so it scores nothing.
+    // A single value is read as a text, so it scores nothing.
+    it.each(['symptoms: no module', 'keywords: module'])(
+      'should return an entry with %s in a text search',
+      line => {
+        expect(scoreOf([line], { text: 'module' })).toBe(10)
+      }
+    )
+
     it.each([
-      'symptoms: [no module]',
-      'symptoms: no module',
-      'keywords: [module]',
-    ])('should return an entry with %s in a text search', line => {
-      expect(scoreOf([line], { text: 'module' })).toBe(10)
+      ['symptoms: [no module]', 25],
+      ['keywords: [module]', 15],
+    ])('should score the items of an inline list: %s', (line, expected) => {
+      expect(scoreOf([line], { text: 'module' })).toBe(expected)
     })
   })
 
@@ -576,7 +599,7 @@ describe('memory/searcher', () => {
 
       const index = readIndex()
       expect(Object.keys(index)).toEqual(['version', 'built_at', 'entries'])
-      expect(index.version).toBe(1)
+      expect(index.version).toBe(2)
       const builtAt = new Date(index.built_at)
       expect(builtAt.toISOString()).toBe(index.built_at)
       expect(builtAt.getTime()).toBeGreaterThanOrEqual(before)
@@ -706,7 +729,7 @@ describe('memory/searcher', () => {
       fs.writeFileSync(
         indexPath,
         JSON.stringify({
-          version: 1,
+          version: 2,
           built_at: new Date().toISOString(),
           entries,
         })
@@ -717,18 +740,19 @@ describe('memory/searcher', () => {
       expect(readIndex().entries).toHaveLength(1)
     })
 
-    it('should rebuild when the stored index has another version', () => {
-      writeLocal('a')
-      searcher.search({})
-      markIndex()
-      fs.writeFileSync(
-        indexPath,
-        JSON.stringify({ ...readIndex(), version: 999 })
-      )
+    // Version 1 held front matter as it was read before YAML was.
+    it.each([1, 999])(
+      'should rebuild when the stored index has version %i',
+      version => {
+        writeLocal('a')
+        searcher.search({})
+        markIndex()
+        fs.writeFileSync(indexPath, JSON.stringify({ ...readIndex(), version }))
 
-      expect(indexWasReused()).toBe(false)
-      expect(readIndex().version).toBe(1)
-    })
+        expect(indexWasReused()).toBe(false)
+        expect(readIndex().version).toBe(2)
+      }
+    )
 
     it('should still return results when the index cannot be written', () => {
       writeLocal('a')

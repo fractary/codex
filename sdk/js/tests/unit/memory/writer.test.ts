@@ -558,8 +558,7 @@ describe('memory/writer', () => {
       expect(result.memory_id).toBeUndefined()
     })
 
-    it('passes over symptoms of an existing memory that are an inline list', () => {
-      // The inline list is read as a text, so there is nothing to compare
+    it('compares symptoms of an existing memory that are an inline list', () => {
       putMemory('MEM-TS-001-inline', ['symptoms: [slow, stuck]'])
       const result = writer.write(
         options({ frontmatter: { symptoms: ['slow'] } })
@@ -568,8 +567,7 @@ describe('memory/writer', () => {
       expect(fs.existsSync(result.file_path)).toBe(true)
     })
 
-    it('passes over an existing title that looks like a number', () => {
-      // The title is read as a number, so there is nothing to compare
+    it('compares an existing title that looks like a number', () => {
       writer.write(options({ title: '404' }))
       const result = writer.write(
         options({ frontmatter: { title: 'Not found' } })
@@ -655,6 +653,8 @@ describe('memory/writer', () => {
       ['no front matter', 'Just text\n'],
       ['an empty front matter', '---\n---\n\nBody\n'],
       ['a front matter that is not closed', '---\ntitle: One\n\nBody\n'],
+      ['a front matter that is a list', '---\n- title: One\n---\n\nBody\n'],
+      ['a front matter of comments only', '---\n# One\n---\n\nBody\n'],
     ])('throws for a file with %s and leaves it alone', (_name, content) => {
       const file = put('troubleshooting', 'MEM-TS-001-one.md', content)
       expect(() => writer.update('MEM-TS-001-one', {})).toThrow(
@@ -667,15 +667,14 @@ describe('memory/writer', () => {
       const bodyOf = (file: string) =>
         read(file).split('\n---\n').slice(1).join('\n---\n')
 
-      it('DEFECT: update() adds a blank line before the body each time', () => {
-        // Expected: the body is unchanged
+      it('keeps the body as it is after any number of updates', () => {
         const { memory_id, file_path } = writer.write(options({ body: 'Text' }))
         expect(bodyOf(file_path)).toBe('\nText\n')
         writer.update(memory_id, {})
-        expect(bodyOf(file_path)).toBe('\n\nText\n')
+        expect(bodyOf(file_path)).toBe('\nText\n')
         writer.update(memory_id, {})
         writer.update(memory_id, {})
-        expect(bodyOf(file_path)).toBe('\n\n\n\nText\n')
+        expect(bodyOf(file_path)).toBe('\nText\n')
       })
 
       it('keeps the end of the body as it is', () => {
@@ -684,8 +683,8 @@ describe('memory/writer', () => {
         const b = put('pattern', 'MEM-PT-002-b.md', `${front}Text\n\n\n`)
         writer.update('MEM-PT-001-a', {})
         writer.update('MEM-PT-002-b', {})
-        expect(bodyOf(a)).toBe('\nText')
-        expect(bodyOf(b)).toBe('\nText\n\n\n')
+        expect(bodyOf(a)).toBe('Text')
+        expect(bodyOf(b)).toBe('Text\n\n\n')
       })
 
       it('keeps a rule (---) inside the body', () => {
@@ -694,7 +693,7 @@ describe('memory/writer', () => {
         )
         writer.update(memory_id, {})
         expect(bodyOf(file_path)).toBe(
-          '\n\nAbove\n\n---\n\ntitle: not front matter\n'
+          '\nAbove\n\n---\n\ntitle: not front matter\n'
         )
       })
     })

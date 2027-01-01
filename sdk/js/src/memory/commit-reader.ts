@@ -19,7 +19,7 @@ import {
   DEFAULT_MEMORY_CONFIG,
 } from './types.js'
 import { bodyAfterFrontmatter, parseFrontmatter } from './frontmatter.js'
-import { checkStatuses, matchesQuery, relevanceScore } from './query.js'
+import { checkStatuses, matchesQuery, relevanceScore, textOf } from './query.js'
 
 const DEFAULT_LIMIT = 20
 
@@ -53,12 +53,11 @@ function compareText(a: string, b: string): number {
 }
 
 /**
- * ID used for the order. A key with no value is parsed as an empty list,
- * which String() turns into an empty text.
+ * ID used for the order. An old entry may have only the legacy id.
  */
 function idOf(entry: MemoryCommitEntry): string {
   const { memory_id, id } = entry.frontmatter
-  return String(memory_id ?? '') || String(id ?? '')
+  return textOf(memory_id) || textOf(id)
 }
 
 function compareEntries(a: MemoryCommitEntry, b: MemoryCommitEntry): number {

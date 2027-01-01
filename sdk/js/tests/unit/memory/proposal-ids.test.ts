@@ -363,7 +363,8 @@ describe('memory/writer proposal IDs', () => {
           first.memory_id
         )
       }
-      expect(() => writer.write(proposal({ title: '404' }, place))).toThrow(
+      const frontmatter = { tags: 'no list' }
+      expect(() => writer.write(proposal({ frontmatter }, place))).toThrow(
         /^Invalid proposal: /
       )
       expect(fs.readdirSync(folder)).toEqual(only)
@@ -717,7 +718,7 @@ describe('memory/writer proposal IDs', () => {
     it.each([
       ['a status', { frontmatter: { status: 'verified' } }],
       ['a line break in the title', { title: 'one\ntwo' }],
-      ['a title read back as a number', { title: '404' }],
+      ['tags read back as a text', { frontmatter: { tags: 'one' } }],
     ])('should leave no file and no folder with %s', (_name, overrides) => {
       for (const place of [{}, { dir: 'out' }]) {
         expect(() => writer.write(proposal(overrides, place))).toThrow(

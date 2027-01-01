@@ -22,7 +22,7 @@ import { parseFrontmatter } from './frontmatter.js'
 import { checkStatuses, matchesQuery, relevanceScore } from './query.js'
 
 /** Version of the index file. An index of another version is rebuilt */
-const INDEX_VERSION = 1
+const INDEX_VERSION = 2
 
 /**
  * Check that an item of the stored index has the parts a search reads

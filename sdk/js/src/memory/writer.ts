@@ -21,6 +21,7 @@ import {
   unlinkSync,
 } from 'fs'
 import { basename, dirname, join, resolve } from 'path'
+import { isDeepStrictEqual } from 'util'
 import yaml from 'js-yaml'
 import {
   type MemoryConfig,
@@ -35,8 +36,8 @@ import {
 } from './types.js'
 import { MemorySearcher } from './searcher.js'
 import { MemoryCommitReader } from './commit-reader.js'
-import { parseFrontmatter } from './frontmatter.js'
-import { memoryTypeOf } from './query.js'
+import { MAX_VALUES, parseFrontmatter, splitFrontmatter } from './frontmatter.js'
+import { itemText, memoryTypeOf, textOf } from './query.js'
 
 /**
  * Sanitize a string for use in filenames
@@ -52,40 +53,62 @@ function sanitizeSlug(text: string, maxLength: number = 50): string {
 }
 
 /**
- * Serialize frontmatter to YAML string
+ * The front matter without the keys that have no value
+ */
+function withoutEmptyKeys(fm: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(fm).filter(([, value]) => value !== undefined && value !== null))
+}
+
+/**
+ * Serialize frontmatter to YAML, between its --- lines
+ *
+ * A key with no value is left out. The core schema has no dates, so a date is
+ * written without quotes. It has every type that a file is read with and more,
+ * so a text such as 3.10, 007 or ~ gets quotes, which other readers need.
  */
 function serializeFrontmatter(fm: Record<string, unknown>): string {
-  const lines: string[] = ['---']
+  const block = yaml.dump(withoutEmptyKeys(fm), {
+    schema: yaml.CORE_SCHEMA,
+    lineWidth: -1,
+    noRefs: true,
+    sortKeys: false,
+  })
+  return `---\n${block}---`
+}
 
-  for (const [key, value] of Object.entries(fm)) {
-    if (value === undefined || value === null) continue
+/**
+ * Check that the text of a file gives back the front matter it was made from
+ *
+ * The checks of what is given should leave nothing that does not. This one
+ * looks at the result, in case they missed something.
+ */
+function isReadBack(text: string, fm: Record<string, unknown>): boolean {
+  const parts = splitFrontmatter(Buffer.from(text, 'utf-8').toString('utf-8'))
+  return isDeepStrictEqual(parts?.frontmatter, withoutEmptyKeys(fm))
+}
 
-    if (Array.isArray(value)) {
-      if (value.length === 0) {
-        lines.push(`${key}: []`)
-      } else {
-        lines.push(`${key}:`)
-        for (const item of value) {
-          const itemStr = typeof item === 'string' && (item.includes(':') || item.includes('"') || item.includes("'"))
-            ? `"${item.replace(/"/g, '\\"')}"`
-            : String(item)
-          lines.push(`  - ${itemStr}`)
-        }
-      }
-    } else if (typeof value === 'string') {
-      // Quote strings that contain special YAML characters
-      if (value.includes(':') || value.includes('"') || value.includes("'") || value.includes('\n')) {
-        lines.push(`${key}: "${value.replace(/"/g, '\\"')}"`)
-      } else {
-        lines.push(`${key}: ${value}`)
-      }
-    } else {
-      lines.push(`${key}: ${value}`)
-    }
+/**
+ * Read front matter as a standard YAML reader does, or return null when it
+ * gives no mapping
+ *
+ * Such a reader has dates and merge keys, which the one of this folder has
+ * not, and can refuse a text because of them.
+ */
+function loadStandardYaml(block: string): Record<string, unknown> | null {
+  try {
+    const loaded = yaml.load(block)
+    return isObject(loaded) ? loaded : null
+  } catch {
+    return null
   }
+}
 
-  lines.push('---')
-  return lines.join('\n')
+/**
+ * Check that a standard YAML reader can read the front matter of a file
+ */
+function isStandardYaml(text: string): boolean {
+  const parts = splitFrontmatter(text)
+  return parts !== null && loadStandardYaml(parts.block) !== null
 }
 
 /**
@@ -113,17 +136,27 @@ function getNextSequence(typeDir: string, prefix: string): number {
 }
 
 /**
- * Check for a list of texts. The parser reads an inline list as one text.
+ * Check for a list of texts
  */
 function isTextList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(item => typeof item === 'string')
 }
 
 /**
+ * The items of a list as texts to compare, without those that have no value.
+ * An item that has no text is compared as its JSON.
+ */
+function comparableItems(list: unknown[]): string[] {
+  return list
+    .filter(item => item !== null)
+    .map(item => itemText(item) ?? JSON.stringify(item))
+}
+
+/**
  * Calculate similarity between two memories for deduplication
  *
- * A title that is not a text, or symptoms that are not a list of texts, are
- * passed over as if they were missing.
+ * A title that is not a text, symptoms that are not a list, and new symptoms
+ * that are not a list of texts are passed over as if they were missing.
  */
 function calculateSimilarity(existing: MemoryFrontmatter, newEntry: Partial<MemoryFrontmatter>): number {
   let score = 0
@@ -140,8 +173,8 @@ function calculateSimilarity(existing: MemoryFrontmatter, newEntry: Partial<Memo
   }
 
   // Symptom overlap
-  if (isTextList(existing.symptoms) && isTextList(newEntry.symptoms)) {
-    const existingSymptoms = new Set(existing.symptoms.map(s => s.toLowerCase()))
+  if (Array.isArray(existing.symptoms) && isTextList(newEntry.symptoms)) {
+    const existingSymptoms = new Set(comparableItems(existing.symptoms).map(s => s.toLowerCase()))
     const newSymptoms = new Set(newEntry.symptoms.map(s => s.toLowerCase()))
     const intersection = [...existingSymptoms].filter(s => newSymptoms.has(s)).length
     const union = new Set([...existingSymptoms, ...newSymptoms]).size
@@ -183,7 +216,7 @@ const PROPOSAL_REFUSED_KEYS = new Set([
   'memory_id',
 ])
 
-/** Keys that parseFrontmatter reads. It drops a line with any other key */
+/** Keys that the front matter of a proposal can name */
 const READABLE_KEY = /^[a-zA-Z_][a-zA-Z0-9_]*$/
 
 /**
@@ -216,51 +249,119 @@ function invalidProposal(reason: string): Error {
   return new Error(`Invalid proposal: ${reason}`)
 }
 
+/** Most lists and objects that a value can hold inside each other */
+const MAX_DEPTH = 100
+
 /**
- * Check if the text written for a value, or for an item of a list, holds a
- * line break
+ * Check for an object made by {}, and not by a class
+ */
+function isPlainObject(value: object): boolean {
+  const prototype: unknown = Object.getPrototypeOf(value)
+  return prototype === null || Object.getPrototypeOf(prototype) === null
+}
+
+/** What a standard YAML reader takes as a merge, and not as a key */
+const MERGE_KEY = '<<'
+
+/**
+ * Copy a value that is plain data: a text, a number, a boolean, null, or a
+ * list or a plain object of those
  *
- * The serializer turns any value into text, so a list inside a list can hold
- * one too.
+ * Throws for anything else, and for a merge key. What is checked after this is
+ * the copy, so it is also what is written. In it -0 is 0, as in JSON.
+ */
+function copyPlainData(value: unknown, invalid: (reason: string) => Error): unknown {
+  const refuse = (what: string): Error => invalid(`must hold plain data only, not ${what}`)
+  let count = 0
+
+  const copy = (item: unknown, parents: unknown[]): unknown => {
+    if (++count > MAX_VALUES) throw refuse(`more than ${MAX_VALUES} values`)
+    if (typeof item === 'number') {
+      if (!Number.isFinite(item)) throw refuse(`the number ${item}`)
+      return item === 0 ? 0 : item
+    }
+    if (item === null || typeof item === 'string' || typeof item === 'boolean') return item
+    if (typeof item !== 'object') throw refuse(item === undefined ? 'undefined' : `a ${typeof item}`)
+    if (parents.includes(item)) throw refuse('a value that holds itself')
+    if (parents.length >= MAX_DEPTH) throw refuse(`more than ${MAX_DEPTH} levels`)
+
+    const inside = [...parents, item]
+    // Array.from gives undefined for an item that is missing
+    if (Array.isArray(item)) return Array.from(item, part => copy(part, inside))
+    if (!isPlainObject(item)) throw refuse('a Date or another instance of a class')
+    if (Object.getOwnPropertySymbols(item).length > 0) throw refuse('a symbol')
+    return Object.fromEntries(Object.entries(item).map(([key, part]) => {
+      if (key === MERGE_KEY) throw invalid(`must not hold the key "${MERGE_KEY}", which a YAML reader takes as a merge`)
+      return [key, copy(part, inside)]
+    }))
+  }
+
+  return copy(value, [])
+}
+
+/**
+ * Check if plain data holds a line break, in a text or in a key
+ *
+ * The serializer could write one, but no value of an entry needs it, and a
+ * reader that is not a YAML reader would take the text after it for a key.
  */
 function holdsLineBreak(value: unknown): boolean {
-  const items: unknown[] = Array.isArray(value) ? value : [value]
-  return items.some(item => LINE_BREAK.test(String(item)))
+  if (typeof value === 'string') return LINE_BREAK.test(value)
+  if (typeof value !== 'object' || value === null) return false
+  return Object.entries(value).some(([key, item]) => LINE_BREAK.test(key) || holdsLineBreak(item))
 }
 
 /**
- * Throw when a key or a value of a new memory holds a line break
- *
- * The serializer writes a line break as it is, so the text after it would be
- * read as another key, or as the end of the front matter.
+ * Copy a field that is given for the front matter, and throw when it is not
+ * plain data or holds a line break. A field with no value is not written.
  */
-function checkMemoryLines({ memory_type, title, description, frontmatter }: MemoryWriteOptions): void {
-  for (const [key, value] of Object.entries({ memory_type, title, description })) {
-    if (holdsLineBreak(value)) throw new Error(`Invalid memory: ${key} must not hold a line break`)
-  }
-  for (const [key, value] of Object.entries(frontmatter)) {
-    if (LINE_BREAK.test(key)) {
-      throw new Error(`Invalid memory: the name of frontmatter key ${JSON.stringify(key)} must not hold a line break`)
-    }
-    if (holdsLineBreak(value)) {
-      throw new Error(`Invalid memory: frontmatter key "${key}" must not hold a line break`)
-    }
-  }
+function checkField(value: unknown, invalid: (reason: string) => Error): unknown {
+  if (value === undefined) return undefined
+  const copy = copyPlainData(value, invalid)
+  if (holdsLineBreak(copy)) throw invalid('must not hold a line break')
+  return copy
 }
 
 /**
- * Throw when a change of update() could not be read back as the key it names,
- * or holds a line break
+ * Throw when the name of a key holds a line break, or is the merge key
  */
-function checkChanges(changes: Partial<MemoryFrontmatter>): void {
-  for (const [key, value] of Object.entries(changes)) {
-    if (!READABLE_KEY.test(key)) {
-      throw new Error(`Invalid changes: key ${JSON.stringify(key)} must hold only letters, digits and underscores, and not start with a digit`)
-    }
-    if (holdsLineBreak(value)) {
-      throw new Error(`Invalid changes: key "${key}" must not hold a line break`)
-    }
+function checkKeyName(key: string, invalid: (reason: string) => Error): void {
+  if (LINE_BREAK.test(key)) throw invalid('must not hold a line break')
+  if (key === MERGE_KEY) throw invalid(`must not be "${MERGE_KEY}", which a YAML reader takes as a merge`)
+}
+
+/**
+ * Check what is given for a new memory, and return a copy of it
+ */
+function checkMemory(options: MemoryWriteOptions): MemoryWriteOptions {
+  const invalid = (name: string) => (reason: string): Error => new Error(`Invalid memory: ${name} ${reason}`)
+  const { memory_type, title, description } = options
+
+  const named = Object.entries({ memory_type, title, description })
+    .map(([key, value]) => [key, checkField(value, invalid(key))])
+  const frontmatter = Object.entries(options.frontmatter).map(([key, value]) => {
+    checkKeyName(key, invalid(`the name of frontmatter key ${JSON.stringify(key)}`))
+    return [key, checkField(value, invalid(`frontmatter key "${key}"`))]
+  })
+  const fields = Object.fromEntries(named)
+  const given = Object.fromEntries(frontmatter)
+  // The keys that write() adds have names and values that every reader takes
+  if (!isStandardYaml(serializeFrontmatter({ ...fields, ...given }))) {
+    throw new Error('Invalid memory: the front matter would not be read by a YAML reader')
   }
+  return { body: options.body, ...fields, frontmatter: given }
+}
+
+/**
+ * Check the changes of update(), and return a copy of them
+ */
+function checkChanges(changes: Partial<MemoryFrontmatter>): Record<string, unknown> {
+  const invalid = (name: string) => (reason: string): Error => new Error(`Invalid changes: ${name} ${reason}`)
+
+  return Object.fromEntries(Object.entries({ ...changes }).map(([key, value]) => {
+    checkKeyName(key, invalid(`the name of key ${JSON.stringify(key)}`))
+    return [key, checkField(value, invalid(`key "${key}"`))]
+  }))
 }
 
 /**
@@ -273,16 +374,15 @@ function isProtectedKey(key: string): boolean {
 /**
  * Throw when a change of update() would change, add or remove a protected key
  *
- * Values are compared as the text that is written for them, because the parser
- * reads some texts as numbers. No value, given for a key that has none, is no
- * change. A list is never the same as a text, though it is written as one.
+ * Values are compared as texts, because YAML reads an ID of digits that is not in
+ * quotes as a number. No value, given for a key that has none, is no
+ * change. A list or a map is never the same as a given value.
  */
-function checkProtectedKeys(current: Record<string, unknown>, changes: Partial<MemoryFrontmatter>): void {
-  for (const [key, value] of Object.entries(changes)) {
+function checkProtectedKeys(current: Record<string, unknown>, changes: Record<string, unknown>): void {
+  for (const [key, given] of Object.entries(changes)) {
     if (!isProtectedKey(key)) continue
 
     const held = current[key]
-    const given: unknown = value
     const isSame = given === undefined || given === null
       ? held === undefined || held === null
       : typeof given !== 'object' && held !== undefined && typeof held !== 'object' && String(given) === String(held)
@@ -306,24 +406,17 @@ function readBack(text: string): Record<string, unknown> {
 }
 
 /**
- * Throw when a YAML reader would read one of the given keys as something else
+ * Throw unless a YAML reader reads the text, and each given key as it is given
  *
- * This package reads front matter with js-yaml too (core/metadata/parser.ts),
- * and the block is taken here in the same way. A text that is not YAML passes:
- * that reader then reads no key at all, so no other status either.
+ * This package reads front matter with js-yaml elsewhere too
+ * (core/metadata/parser.ts), with its default schema. The block is taken here
+ * in the same way.
  */
 function checkYamlReader(text: string, expected: Record<string, string>, prefix: string = ''): void {
   const content = Buffer.from(text, 'utf-8').toString('utf-8').replace(/\r\n/g, '\n')
   const block = content.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
-  if (!block) return
-
-  let loaded: unknown
-  try {
-    loaded = yaml.load(block[1]!)
-  } catch {
-    return
-  }
-  if (!isObject(loaded)) return
+  const loaded = block && loadStandardYaml(block[1]!)
+  if (!loaded) throw invalidProposal('the front matter would not be read by a YAML reader')
 
   for (const [key, value] of Object.entries(expected)) {
     if (loaded[key] !== value) {
@@ -366,9 +459,7 @@ function checkProposalFrontmatter(value: unknown): Record<string, unknown> {
     if (PROPOSAL_REFUSED_KEYS.has(key) || key.startsWith('origin_')) {
       throw invalidProposal(`frontmatter must not name the key "${key}"`)
     }
-    if (holdsLineBreak(field)) {
-      throw invalidProposal(`frontmatter key "${key}" must not hold a line break`)
-    }
+    frontmatter[key] = checkField(field, reason => invalidProposal(`frontmatter key "${key}" ${reason}`))
   }
   return frontmatter
 }
@@ -384,9 +475,8 @@ function checkOptionalText(key: 'dir' | 'at', value: unknown): string | undefine
 /**
  * Check the options of a proposal. Reads and writes no file.
  *
- * The content of a proposal is not trusted. The serializer writes keys and
- * values as they are, so one that holds a line break could add a line that is
- * read as the status or the origin.
+ * The content of a proposal is not trusted: it must not be able to add a line
+ * that is read as the status or the origin, by any reader.
  */
 function checkProposal(options: MemoryWriteOptions): CheckedProposal {
   const proposal: unknown = options.proposal
@@ -488,6 +578,9 @@ function buildProposalText(proposal: CheckedProposal, memoryId: string): string 
     }
   }
   checkYamlReader(text, { ...identity, ...stamp })
+  if (!isReadBack(text, fullFrontmatter)) {
+    throw invalidProposal('the front matter would not be read back the same')
+  }
 
   return text
 }
@@ -580,11 +673,12 @@ function writeInPlace(filePath: string, text: string): boolean {
  * would make it throw
  */
 function comparableFields(fm: Partial<Record<keyof MemoryFrontmatter, unknown>>): Partial<MemoryFrontmatter> {
-  const { title, symptoms, category } = fm
+  const { title, category } = fm
+  const symptoms = Array.isArray(fm.symptoms) ? comparableItems(fm.symptoms) : []
   return {
     title: typeof title === 'string' ? title : undefined,
-    // Two empty lists would score 0, so an empty list is left out
-    symptoms: isTextList(symptoms) && symptoms.length > 0 ? symptoms : undefined,
+    // Two empty lists would score 0, so a list with no value in it is left out
+    symptoms: symptoms.length > 0 ? symptoms : undefined,
     category: typeof category === 'string' ? category : undefined,
     memory_type: memoryTypeOf(fm as MemoryFrontmatter),
   }
@@ -613,10 +707,8 @@ export class MemoryWriter {
   write(options: MemoryWriteOptions): MemoryWriteResult {
     if (options.proposal !== undefined) return this.writeProposal(options)
 
-    const { memory_type, title, description, body, frontmatter } = options
-
     // Before the duplicate check, which can write the index file
-    checkMemoryLines(options)
+    const { memory_type, title, description, body, frontmatter } = checkMemory(options)
 
     // Check for duplicates
     const dupResult = this.checkDuplicate(frontmatter, memory_type)
@@ -655,6 +747,9 @@ export class MemoryWriter {
 
     // Build file content
     const fileContent = `${serializeFrontmatter(fullFrontmatter)}\n\n${body}\n`
+    if (!isReadBack(fileContent, fullFrontmatter)) {
+      throw new Error('Invalid memory: the front matter would not be read back the same')
+    }
 
     // Write file
     const fileName = `${memoryId}.md`
@@ -679,8 +774,13 @@ export class MemoryWriter {
   /**
    * Update an existing memory's frontmatter
    *
-   * Throws when a change has a key that would not be read back, or a value
-   * that holds a line break.
+   * Only the front matter is written again, as YAML with the line breaks that
+   * it has. Its comments are lost. Everything after the --- that closes it is
+   * kept as it is.
+   *
+   * Throws when a change holds a line break, or is not plain data. Also throws
+   * when the front matter holds lines that could not be read, because they
+   * would be lost, and when a YAML reader could read it before the change only.
    *
    * Also throws when a change would change, add or remove the ID (memory_id,
    * or the legacy id) or a key that starts with origin_. The value that the
@@ -688,7 +788,7 @@ export class MemoryWriter {
    * (section 9).
    */
   update(memoryId: string, changes: Partial<MemoryFrontmatter>): void {
-    checkChanges({ ...changes })
+    const given = checkChanges(changes)
 
     const filePath = this.findMemoryFile(memoryId)
     if (!filePath) {
@@ -696,87 +796,31 @@ export class MemoryWriter {
     }
 
     const content = readFileSync(filePath, 'utf-8')
-    const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/)
-    if (!fmMatch) {
+    const parts = splitFrontmatter(content)
+    if (!parts) {
       throw new Error(`Invalid memory file format: ${filePath}`)
     }
-
-    // Parse existing frontmatter as simple key-value
-    const existingContent = fmMatch[1]!
-    const bodyContent = fmMatch[2]
-
-    // Apply changes by reading existing and merging
-    const lines = existingContent.split('\n')
-    const updatedFm: Record<string, unknown> = {}
-
-    // Parse existing frontmatter line by line
-    let currentKey = ''
-    let inArray = false
-    let arrayValues: string[] = []
-
-    for (const line of lines) {
-      const trimmed = line.trim()
-      if (!trimmed || trimmed.startsWith('#')) continue
-
-      if (trimmed.startsWith('- ') && inArray) {
-        let value = trimmed.slice(2).trim()
-        if ((value.startsWith('"') && value.endsWith('"')) ||
-            (value.startsWith("'") && value.endsWith("'"))) {
-          value = value.slice(1, -1)
-        }
-        arrayValues.push(value)
-        continue
-      }
-
-      if (inArray && currentKey) {
-        updatedFm[currentKey] = arrayValues
-        inArray = false
-        arrayValues = []
-        currentKey = ''
-      }
-
-      const kvMatch = trimmed.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.*)$/)
-      if (kvMatch) {
-        const key = kvMatch[1]!
-        let value = kvMatch[2]!.trim()
-
-        if (value === '' || value === '[]') {
-          currentKey = key
-          inArray = true
-          arrayValues = []
-          if (value === '[]') {
-            updatedFm[key] = []
-            inArray = false
-            currentKey = ''
-          }
-          continue
-        }
-
-        if ((value.startsWith('"') && value.endsWith('"')) ||
-            (value.startsWith("'") && value.endsWith("'"))) {
-          value = value.slice(1, -1)
-        }
-
-        if (value === 'true') updatedFm[key] = true
-        else if (value === 'false') updatedFm[key] = false
-        else if (value === 'null') updatedFm[key] = null
-        else if (/^-?\d+$/.test(value)) updatedFm[key] = parseInt(value, 10)
-        else if (/^-?\d+\.\d+$/.test(value)) updatedFm[key] = parseFloat(value)
-        else updatedFm[key] = value
-      }
+    const { frontmatter, lineBreak, rest, isWhole } = parts
+    if (!isWhole) {
+      throw new Error(`Invalid memory file: the front matter is not YAML and holds lines that cannot be read, which an update would lose: ${filePath}`)
     }
 
-    if (inArray && currentKey) {
-      updatedFm[currentKey] = arrayValues
-    }
-
-    checkProtectedKeys(updatedFm, { ...changes })
+    checkProtectedKeys(frontmatter, given)
+    // Kept as the file holds them: 123 is accepted for the text '123'
+    const allowed = Object.fromEntries(Object.entries(given).filter(([key]) => !isProtectedKey(key)))
 
     // Merge changes
-    const merged = { ...updatedFm, ...changes, updated: new Date().toISOString().split('T')[0] }
+    const merged = { ...frontmatter, ...allowed, updated: new Date().toISOString().split('T')[0] }
 
     // Write back
-    const newContent = `${serializeFrontmatter(merged)}\n\n${bodyContent}`
+    const front = serializeFrontmatter(merged).replace(/\n/g, lineBreak)
+    const newContent = `${front}${rest}`
+    if (!isReadBack(newContent, merged)) {
+      throw new Error(`Invalid changes: the front matter would not be read back the same: ${filePath}`)
+    }
+    if (isStandardYaml(content) && !isStandardYaml(newContent)) {
+      throw new Error(`Invalid changes: the front matter would no longer be read by a YAML reader: ${filePath}`)
+    }
     writeFileSync(filePath, newContent, 'utf-8')
 
     this.searcher.invalidateIndex()
@@ -906,7 +950,7 @@ export class MemoryWriter {
     }
 
     // An old entry may have only the legacy id
-    const idOf = (fm: MemoryFrontmatter): string => String(fm.memory_id ?? '') || String(fm.id ?? '')
+    const idOf = (fm: MemoryFrontmatter): string => textOf(fm.memory_id) || textOf(fm.id)
     const isSimilar = (fm: MemoryFrontmatter): boolean => {
       if (memoryTypeOf(fm) !== memory_type) return false
       const existing = comparableFields(fm)
