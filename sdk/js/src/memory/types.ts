@@ -49,6 +49,10 @@ export interface MemoryFrontmatter {
 
   // Memory-specific fields
   memory_type: MemoryType
+  /**
+   * MEM-<prefix>-<sequence number>-<slug>, or for a proposal
+   * MEM-<prefix>-h<10 hex characters>-<slug>
+   */
   memory_id: string
   category?: string
   severity?: 'low' | 'medium' | 'high' | 'critical'
@@ -188,6 +192,9 @@ export interface MemoryProposalOrigin {
 
 /**
  * Options for writing a memory as a proposal
+ *
+ * The ID of a proposal is made from its type, its title and its origin, not
+ * from the folder. See docs/specs/memory-for-runs.md (MR3).
  */
 export interface MemoryProposalOptions {
   origin: MemoryProposalOrigin
@@ -226,6 +233,10 @@ export interface MemoryWriteOptions {
 export interface MemoryWriteResult {
   memory_id: string
   file_path: string
+  /**
+   * True when nothing was written, because a duplicate was found or the same
+   * proposal was already written to that folder
+   */
   deduplicated: boolean
   existing_id?: string
   /**
