@@ -446,6 +446,8 @@ export {
   type MemorySearchResult,
   type MemoryWriteOptions,
   type MemoryWriteResult,
+  type MemoryProposalOptions,
+  type MemoryProposalOrigin,
   type MemoryCommitEntry,
   type MemoryCommitListOptions,
   type MemoryCommitSearchQuery,

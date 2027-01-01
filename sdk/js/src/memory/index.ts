@@ -26,6 +26,20 @@
  *   frontmatter: { severity: 'medium', tags: ['esm', 'imports'] },
  * })
  *
+ * // Create a proposal: always a draft, stamped with its origin
+ * const proposal = writer.write({
+ *   memory_type: 'troubleshooting',
+ *   title: 'Build needs a clean output folder',
+ *   description: 'Old files in the output folder break the build',
+ *   body: '# Clean Output Folder\n\n...',
+ *   frontmatter: { category: 'build' },
+ *   proposal: {
+ *     origin: { writer: 'run-writer', run_id: 'run-2f9c', step_id: 'build:test' },
+ *     dir: '/path/to/proposals',
+ *     at: 'HEAD',
+ *   },
+ * })
+ *
  * // Search the memories as they were at a commit
  * const reader = new MemoryCommitReader('/path/to/project')
  * const atCommit = reader.search({
@@ -47,6 +61,8 @@ export {
   type MemorySearchResult,
   type MemoryWriteOptions,
   type MemoryWriteResult,
+  type MemoryProposalOptions,
+  type MemoryProposalOrigin,
   type MemoryCommitEntry,
   type MemoryCommitListOptions,
   type MemoryCommitSearchQuery,

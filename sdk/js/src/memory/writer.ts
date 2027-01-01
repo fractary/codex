@@ -8,17 +8,22 @@
  */
 
 import { readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync } from 'fs'
-import { join } from 'path'
+import { join, resolve } from 'path'
+import yaml from 'js-yaml'
 import {
   type MemoryConfig,
   type MemoryType,
   type MemoryFrontmatter,
   type MemoryWriteOptions,
   type MemoryWriteResult,
+  type MemoryProposalOptions,
+  type MemoryProposalOrigin,
   MEMORY_TYPE_PREFIXES,
   DEFAULT_MEMORY_CONFIG,
 } from './types.js'
 import { MemorySearcher } from './searcher.js'
+import { MemoryCommitReader } from './commit-reader.js'
+import { parseFrontmatter } from './frontmatter.js'
 
 /**
  * Sanitize a string for use in filenames
@@ -137,6 +142,260 @@ function calculateSimilarity(existing: MemoryFrontmatter, newEntry: Partial<Memo
 }
 
 /**
+ * Keys that the front matter of a proposal cannot name, besides origin_...
+ */
+const PROPOSAL_REFUSED_KEYS = new Set([
+  // The writer sets it
+  'status',
+  // A proposal holds no count and no verified mark
+  'verified',
+  'success_count',
+  'usage_count',
+  'last_used',
+  // Given by an option of write(), or set by the writer
+  'title',
+  'description',
+  'memory_type',
+  'memory_id',
+])
+
+/** Keys that parseFrontmatter reads. It drops a line with any other key */
+const READABLE_KEY = /^[a-zA-Z_][a-zA-Z0-9_]*$/
+
+/**
+ * Line breaks, and the three other characters at which some YAML readers
+ * break a line too (next line, line separator, paragraph separator)
+ */
+const LINE_BREAK = /[\r\n\u0085\u2028\u2029]/
+
+/**
+ * Keys that a search reads as lists. With any other value in one of them, a
+ * search can throw
+ */
+const PROPOSAL_LIST_KEYS = ['symptoms', 'keywords', 'tags', 'agents', 'phases']
+
+/**
+ * A proposal after its checks
+ */
+interface CheckedProposal {
+  memory_type: MemoryType
+  title: string
+  description: string
+  body: string
+  frontmatter: Record<string, unknown>
+  origin: MemoryProposalOrigin
+  dir?: string
+  at?: string
+}
+
+function invalidProposal(reason: string): Error {
+  return new Error(`Invalid proposal: ${reason}`)
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Parse a text as it will be read from its file
+ *
+ * It goes through bytes, because UTF-8 cannot hold every string: half of a
+ * surrogate pair is replaced when the file is written.
+ */
+function readBack(text: string): Record<string, unknown> {
+  const parsed = parseFrontmatter(Buffer.from(text, 'utf-8').toString('utf-8'))
+  return (parsed ?? {}) as unknown as Record<string, unknown>
+}
+
+/**
+ * Throw when a YAML reader would read one of the given keys as something else
+ *
+ * This package reads front matter with js-yaml too (core/metadata/parser.ts),
+ * and the block is taken here in the same way. A text that is not YAML passes:
+ * that reader then reads no key at all, so no other status either.
+ */
+function checkYamlReader(text: string, expected: Record<string, string>, prefix: string = ''): void {
+  const content = Buffer.from(text, 'utf-8').toString('utf-8').replace(/\r\n/g, '\n')
+  const block = content.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
+  if (!block) return
+
+  let loaded: unknown
+  try {
+    loaded = yaml.load(block[1]!)
+  } catch {
+    return
+  }
+  if (!isObject(loaded)) return
+
+  for (const [key, value] of Object.entries(expected)) {
+    if (loaded[key] !== value) {
+      throw invalidProposal(`${prefix}${key} would not be read the same by a YAML reader: ${JSON.stringify(value)}`)
+    }
+  }
+}
+
+function checkOriginValue(key: keyof MemoryProposalOrigin, value: unknown): string {
+  if (typeof value !== 'string' || value === '') {
+    throw invalidProposal(`origin.${key} must be a non-empty string`)
+  }
+  if (LINE_BREAK.test(value)) {
+    throw invalidProposal(`origin.${key} must not hold a line break`)
+  }
+  // The parser reads nothing without an ID
+  const text = serializeFrontmatter({ memory_id: 'x', [`origin_${key}`]: value })
+  if (readBack(text)[`origin_${key}`] !== value) {
+    throw invalidProposal(`origin.${key} would not be read back as the same text: ${JSON.stringify(value)}`)
+  }
+  checkYamlReader(`${serializeFrontmatter({ [key]: value })}\n`, { [key]: value }, 'origin.')
+  return value
+}
+
+function checkProposalText(key: 'title' | 'description', value: unknown): string {
+  if (typeof value !== 'string') throw invalidProposal(`${key} must be a string`)
+  if (LINE_BREAK.test(value)) throw invalidProposal(`${key} must not hold a line break`)
+  return value
+}
+
+function checkProposalFrontmatter(value: unknown): Record<string, unknown> {
+  if (!isObject(value)) throw invalidProposal('frontmatter must be an object')
+
+  // Copied first, so that what is checked is what is written
+  const frontmatter = { ...value }
+  for (const [key, field] of Object.entries(frontmatter)) {
+    if (!READABLE_KEY.test(key)) {
+      throw invalidProposal(`frontmatter key ${JSON.stringify(key)} must hold only letters, digits and underscores, and not start with a digit`)
+    }
+    if (PROPOSAL_REFUSED_KEYS.has(key) || key.startsWith('origin_')) {
+      throw invalidProposal(`frontmatter must not name the key "${key}"`)
+    }
+    // The serializer turns any value into text, so a list inside a list can
+    // hold a line break too
+    const items: unknown[] = Array.isArray(field) ? field : [field]
+    if (items.some(item => LINE_BREAK.test(String(item)))) {
+      throw invalidProposal(`frontmatter key "${key}" must not hold a line break`)
+    }
+  }
+  return frontmatter
+}
+
+function checkOptionalText(key: 'dir' | 'at', value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || value === '') {
+    throw invalidProposal(`${key} must be a non-empty string when it is given`)
+  }
+  return value
+}
+
+/**
+ * Check the options of a proposal. Reads and writes no file.
+ *
+ * The content of a proposal is not trusted. The serializer writes keys and
+ * values as they are, so one that holds a line break could add a line that is
+ * read as the status or the origin.
+ */
+function checkProposal(options: MemoryWriteOptions): CheckedProposal {
+  const proposal: unknown = options.proposal
+  if (!isObject(proposal)) throw invalidProposal('proposal must be an object')
+  const given: Partial<Record<keyof MemoryProposalOptions, unknown>> = proposal
+  if (!isObject(given.origin)) throw invalidProposal('origin must be an object')
+  const origin: MemoryProposalOrigin = {
+    writer: checkOriginValue('writer', given.origin.writer),
+    run_id: checkOriginValue('run_id', given.origin.run_id),
+    step_id: checkOriginValue('step_id', given.origin.step_id),
+  }
+
+  // The type becomes the name of a folder
+  const { memory_type, body } = options
+  if (typeof memory_type !== 'string' || !Object.keys(MEMORY_TYPE_PREFIXES).includes(memory_type)) {
+    throw invalidProposal(`unknown memory_type: ${JSON.stringify(memory_type)}`)
+  }
+
+  const title = checkProposalText('title', options.title)
+  const description = checkProposalText('description', options.description)
+  if (typeof body !== 'string') throw invalidProposal('body must be a string')
+  if (sanitizeSlug(title) === '') {
+    throw invalidProposal('title must hold a letter a-z or a digit')
+  }
+
+  return {
+    memory_type,
+    title,
+    description,
+    body,
+    frontmatter: checkProposalFrontmatter(options.frontmatter),
+    origin,
+    dir: checkOptionalText('dir', given.dir),
+    at: checkOptionalText('at', given.at),
+  }
+}
+
+/**
+ * Make the text of a proposal, and throw unless it is read back as it should
+ *
+ * The checks of the options should leave nothing that changes the status or
+ * the origin. This one looks at the result, in case they missed something.
+ */
+function buildProposalText(proposal: CheckedProposal, memoryId: string): string {
+  const { memory_type, title, description, body, frontmatter, origin } = proposal
+  const identity = { memory_type, memory_id: memoryId, status: 'draft' }
+  const stamp = {
+    origin_writer: origin.writer,
+    origin_run_id: origin.run_id,
+    origin_step_id: origin.step_id,
+  }
+  const fullFrontmatter: Record<string, unknown> = {
+    title,
+    description,
+    ...identity,
+    created: new Date().toISOString().split('T')[0],
+    ...stamp,
+    ...frontmatter,
+  }
+  const text = `${serializeFrontmatter(fullFrontmatter)}\n\n${body}\n`
+
+  const parsed = readBack(text)
+  for (const [key, value] of Object.entries({ ...identity, ...stamp })) {
+    if (parsed[key] !== value) {
+      throw invalidProposal(`${key} would not be read back as the same text: ${JSON.stringify(value)}`)
+    }
+  }
+  for (const key of ['verified', 'success_count', 'usage_count', 'last_used']) {
+    if (key in parsed) throw invalidProposal(`the file would hold the key "${key}"`)
+  }
+  // A search for a text throws on an entry where these are of another type
+  for (const [key, value] of Object.entries({ title, description })) {
+    if (typeof parsed[key] !== 'string' || parsed[key] === '') {
+      throw invalidProposal(`${key} would not be read back as a non-empty text: ${JSON.stringify(value)}`)
+    }
+  }
+  for (const key of PROPOSAL_LIST_KEYS) {
+    // The serializer leaves out a key with no value
+    const written = frontmatter[key] !== undefined && frontmatter[key] !== null
+    if (written && !Array.isArray(parsed[key])) {
+      throw invalidProposal(`frontmatter key "${key}" would not be read back as a list`)
+    }
+  }
+  checkYamlReader(text, { ...identity, ...stamp })
+
+  return text
+}
+
+/**
+ * The fields that calculateSimilarity compares, without those of a type that
+ * would make it throw
+ */
+function comparableFields(fm: Partial<Record<keyof MemoryFrontmatter, unknown>>): Partial<MemoryFrontmatter> {
+  const { title, symptoms, category, memory_type } = fm
+  return {
+    title: typeof title === 'string' ? title : undefined,
+    // Two empty lists would score 0, so an empty list is left out
+    symptoms: Array.isArray(symptoms) && symptoms.length > 0 && symptoms.every(s => typeof s === 'string') ? symptoms : undefined,
+    category: typeof category === 'string' ? category : undefined,
+    memory_type: memory_type as MemoryType,
+  }
+}
+
+/**
  * MemoryWriter handles creating and updating memory entries
  */
 export class MemoryWriter {
@@ -157,6 +416,8 @@ export class MemoryWriter {
    * and index invalidation.
    */
   write(options: MemoryWriteOptions): MemoryWriteResult {
+    if (options.proposal !== undefined) return this.writeProposal(options)
+
     const { memory_type, title, description, body, frontmatter } = options
 
     // Check for duplicates
@@ -345,6 +606,95 @@ export class MemoryWriter {
           memory_id: result.entry.frontmatter.memory_id,
           file_path: result.filePath,
         }
+      }
+    }
+
+    return null
+  }
+
+  /**
+   * Write a memory as a proposal
+   *
+   * The status is always draft and the origin is the one in the proposal
+   * option. See docs/specs/memory-for-runs.md (MR2).
+   */
+  private writeProposal(options: MemoryWriteOptions): MemoryWriteResult {
+    const proposal = checkProposal(options)
+    const { memory_type, title, dir } = proposal
+    const prefix = MEMORY_TYPE_PREFIXES[memory_type]
+    const slug = sanitizeSlug(title)
+
+    // The ID is not known yet. A refused proposal must not get as far as the
+    // duplicate check, which can write the index file.
+    const draftText = buildProposalText(proposal, `MEM-${prefix}-000-${slug}`)
+
+    const duplicate = this.findProposalDuplicate(draftText, memory_type, proposal.at)
+    if (duplicate) return duplicate
+
+    const root = dir === undefined
+      ? resolve(join(this.projectRoot, this.config.memoryDir))
+      : resolve(this.projectRoot, dir)
+    const typeDir = join(root, memory_type)
+    const seq = getNextSequence(typeDir, prefix)
+    const memoryId = `MEM-${prefix}-${String(seq).padStart(3, '0')}-${slug}`
+    const fileContent = buildProposalText(proposal, memoryId)
+
+    const filePath = join(typeDir, `${memoryId}.md`)
+    mkdirSync(typeDir, { recursive: true })
+    writeFileSync(filePath, fileContent, 'utf-8')
+
+    // With a folder of its own, a proposal changes nothing else in the project
+    if (dir === undefined) this.searcher.invalidateIndex()
+
+    return {
+      memory_id: memoryId,
+      file_path: filePath,
+      deduplicated: false,
+    }
+  }
+
+  /**
+   * Find an entry that a proposal duplicates (>0.95 similarity)
+   *
+   * Unlike checkDuplicate, it compares the title and the type given as options.
+   * The proposal is compared as it is read back from its text, because existing
+   * entries are read that way: quotes and outer spaces do not come back the same.
+   */
+  private findProposalDuplicate(
+    text: string,
+    memory_type: MemoryType,
+    at: string | undefined,
+  ): MemoryWriteResult | null {
+    const candidate = comparableFields(readBack(text))
+
+    let commitId: string | undefined
+    let entries: Array<{ frontmatter: MemoryFrontmatter; path: string }>
+    if (at === undefined) {
+      entries = this.searcher
+        .search({ memory_type, limit: Number.MAX_SAFE_INTEGER })
+        .map(result => ({ frontmatter: result.entry.frontmatter, path: result.filePath }))
+    } else {
+      const reader = new MemoryCommitReader(this.projectRoot, this.config)
+      // Resolved once, so the ID in the result is the commit that was read
+      commitId = reader.resolveCommit(at)
+      entries = reader.list({ at: commitId })
+    }
+
+    for (const { frontmatter: fm, path } of entries) {
+      if (fm.memory_type !== memory_type) continue
+      const existing = comparableFields(fm)
+      // With no title to compare, the type alone would make it a duplicate
+      if (!existing.title) continue
+      if (calculateSimilarity(existing as MemoryFrontmatter, candidate) <= 0.95) continue
+
+      // An old entry may have only the legacy id
+      const existingId = String(fm.memory_id ?? '') || String(fm.id ?? '')
+      return {
+        memory_id: existingId,
+        file_path: path,
+        deduplicated: true,
+        existing_id: existingId,
+        ...(commitId === undefined ? {} : { existing_commit: commitId }),
       }
     }
 
