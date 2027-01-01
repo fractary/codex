@@ -50,7 +50,7 @@ const TEXT = [
   'created: 2024-03-05',
   'origin_writer: run-writer',
   'origin_run_id: run-2f9c',
-  'origin_step_id: "build:test"',
+  'origin_step_id: build:test',
   '---',
   '',
   '## Problem',

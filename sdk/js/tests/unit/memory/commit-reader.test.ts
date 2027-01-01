@@ -585,7 +585,7 @@ describe('memory/commit-reader', () => {
       expect(bodyOf('---\nid: a\n---\nOne\n---\nTwo\n')).toBe('One\n---\nTwo\n')
     })
 
-    // The parser ends the block at any line that starts with ---.
+    // The block ends at any line that starts with ---.
     it('should keep what follows --- on the closing line', () => {
       expect(bodyOf('---\nid: a\n--- more\nText\n')).toBe(' more\nText\n')
     })

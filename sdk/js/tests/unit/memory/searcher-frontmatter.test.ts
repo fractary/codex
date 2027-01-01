@@ -46,6 +46,7 @@ describe('memory/searcher front matter', () => {
       })
     })
 
+    // With no space after the colon the text is not YAML: the fallback reads it
     it('should accept no space, or space, around the colon', () => {
       expect(parse('category:build', 'severity : high')).toEqual({
         category: 'build',
@@ -93,6 +94,7 @@ describe('memory/searcher front matter', () => {
       })
     })
 
+    // An unquoted ": " is not YAML: the fallback reads it
     it('should keep ": " and "#" inside a value', () => {
       expect(
         parse('a: Error: no module', 'b: "Error: no module"', 'c: issue#12')
@@ -103,37 +105,35 @@ describe('memory/searcher front matter', () => {
       })
     })
 
-    // Expected: quotes make the value a string.
-    it('DEFECT: a quoted "123" is read as a number', () => {
-      expect(parse('a: "123"', "b: '1.50'")).toEqual({ a: 123, b: 1.5 })
+    it('should read a quoted "123" as a string', () => {
+      expect(parse('a: "123"', "b: '1.50'")).toEqual({ a: '123', b: '1.50' })
     })
 
-    // Expected: quotes make the value a string.
-    it('DEFECT: a quoted "true" is read as a boolean', () => {
-      expect(parse('a: "true"', "b: 'false'")).toEqual({ a: true, b: false })
-    })
-
-    // Expected: quotes make the value a string.
-    it('DEFECT: a quoted "null" is read as null', () => {
-      expect(parse('a: "null"')).toEqual({ a: null })
-    })
-
-    // Expected: the escape is resolved, giving a "main" module and it's.
-    it('DEFECT: escaped quotes are not unescaped', () => {
-      expect(parse('a: "a \\"main\\" module"', "b: 'it''s'")).toEqual({
-        a: 'a \\"main\\" module',
-        b: "it''s",
+    it('should read a quoted "true" as a string', () => {
+      expect(parse('a: "true"', "b: 'false'")).toEqual({
+        a: 'true',
+        b: 'false',
       })
     })
 
-    // Expected: the comment is dropped.
-    it('DEFECT: a comment after a value becomes part of the value', () => {
+    it('should read a quoted "null" as a string', () => {
+      expect(parse('a: "null"')).toEqual({ a: 'null' })
+    })
+
+    it('should unescape escaped quotes', () => {
+      expect(parse('a: "a \\"main\\" module"', "b: 'it''s'")).toEqual({
+        a: 'a "main" module',
+        b: "it's",
+      })
+    })
+
+    it('should drop a comment after a value', () => {
       expect(
         parse('status: verified # checked', 'a: 5 # five', 'b: "x" # note')
       ).toEqual({
-        status: 'verified # checked',
-        a: '5 # five',
-        b: '"x" # note',
+        status: 'verified',
+        a: 5,
+        b: 'x',
       })
     })
   })
@@ -152,10 +152,10 @@ describe('memory/searcher front matter', () => {
       })
     })
 
-    it('should keep every item a string', () => {
-      expect(parse('tags:', '  - 1', '  - true', '  - null')).toEqual({
-        tags: ['1', 'true', 'null'],
-      })
+    it('should read items as it reads single values', () => {
+      expect(
+        parse('tags:', '  - 1', '  - true', '  - null', '  - "1"')
+      ).toEqual({ tags: [1, true, null, '1'] })
     })
 
     it('should skip blank lines and comment lines between items', () => {
@@ -171,31 +171,25 @@ describe('memory/searcher front matter', () => {
       })
     })
 
-    // Expected: ['a', 'b'].
-    it('DEFECT: an inline list is read as a string', () => {
-      expect(parse('tags: [a, b]')).toEqual({ tags: '[a, b]' })
+    it('should read an inline list as a list', () => {
+      expect(parse('tags: [a, b]')).toEqual({ tags: ['a', 'b'] })
     })
 
-    // Expected: the comment is dropped.
-    it('DEFECT: a comment after an item becomes part of the item', () => {
-      expect(parse('tags:', '  - one # first')).toEqual({
-        tags: ['one # first'],
-      })
+    it('should drop a comment after an item', () => {
+      expect(parse('tags:', '  - one # first')).toEqual({ tags: ['one'] })
     })
 
-    // Expected: the items after the empty one are kept.
-    it('DEFECT: an empty item ends the list and drops the rest', () => {
+    it('should read an empty item as null and keep the rest', () => {
       expect(parse('tags:', '  - one', '  -', '  - two')).toEqual({
-        tags: ['one'],
+        tags: ['one', null, 'two'],
       })
     })
 
-    // Expected: null, or no key; the text fields are not lists.
-    it('DEFECT: a key with no value is read as an empty list', () => {
+    it('should read a key with no value as null', () => {
       expect(parse('category:', 'status: draft', 'severity:')).toEqual({
-        category: [],
+        category: null,
         status: 'draft',
-        severity: [],
+        severity: null,
       })
     })
   })
@@ -207,6 +201,7 @@ describe('memory/searcher front matter', () => {
       })
     })
 
+    // A duplicate key is not YAML: the fallback reads it
     it('should take the last value of a duplicate key', () => {
       expect(parse('a: 1', 'a: 2', 'tags:', '  - x', 'tags: y')).toEqual({
         a: 2,
@@ -214,42 +209,36 @@ describe('memory/searcher front matter', () => {
       })
     })
 
-    // Expected: { meta: { owner: 'x' } }, or the nested keys left out.
-    it('DEFECT: nested keys are read as top-level keys', () => {
-      expect(parse('meta:', '  owner: x')).toEqual({ meta: [], owner: 'x' })
+    it('should keep nested keys nested', () => {
+      expect(parse('meta:', '  owner: x')).toEqual({ meta: { owner: 'x' } })
     })
 
-    // Expected: the top-level status stays verified.
-    it('DEFECT: a nested key overwrites the top-level key of that name', () => {
+    it('should keep a top-level key beside a nested key of that name', () => {
       expect(parse('status: verified', 'review:', '  status: draft')).toEqual({
-        status: 'draft',
-        review: [],
-      })
-    })
-
-    // Expected: the lines of the block are the value.
-    it.each(['|', '>'])(
-      'DEFECT: a multi-line string with %s keeps only the sign',
-      sign => {
-        expect(parse(`a: ${sign}`, '  First line', '  Second line')).toEqual({
-          a: sign,
-        })
-      }
-    )
-
-    // Expected: the line stays part of the text.
-    it('DEFECT: a "key: value" line in a multi-line string becomes a key', () => {
-      expect(parse('a: |', '  status: verified')).toEqual({
-        a: '|',
         status: 'verified',
+        review: { status: 'draft' },
       })
     })
 
-    // Expected: the keys are kept.
-    it('DEFECT: keys with a dash or a dot are dropped', () => {
+    it.each([
+      ['|', 'First line\nSecond line\n'],
+      ['>', 'First line Second line\n'],
+    ])('should read the lines of a multi-line string with %s', (sign, text) => {
+      expect(parse(`a: ${sign}`, '  First line', '  Second line')).toEqual({
+        a: text,
+      })
+    })
+
+    it('should keep a "key: value" line in a multi-line string as text', () => {
+      expect(parse('a: |', '  status: verified')).toEqual({
+        a: 'status: verified\n',
+      })
+    })
+
+    it('should keep keys with a dash or a dot', () => {
       expect(
         parse('my-key: 1', 'my.key: 2', 'my-list:', '  - x', 'my_key: 3')
-      ).toEqual({ my_key: 3 })
+      ).toEqual({ 'my-key': 1, 'my.key': 2, 'my-list': ['x'], my_key: 3 })
     })
 
     it('should read CRLF line endings', () => {
@@ -266,8 +255,9 @@ describe('memory/searcher front matter', () => {
       ).toEqual({ id: 'a' })
     })
 
-    // Expected: only a line that is exactly --- closes the block.
-    it('DEFECT: a line that only starts with --- closes the block', () => {
+    // Closing early loses nothing, because the rest is body. Closing late would
+    // read text of the body as keys.
+    it('a line that only starts with --- closes the block', () => {
       expect(parseFile('---\nid: a\n---- note\nx: 1\n---\n')).toEqual({
         id: 'a',
       })
@@ -295,9 +285,8 @@ describe('memory/searcher front matter', () => {
       expect(parseFile('---\ntitle: ""\n---\n')).toBeNull()
     })
 
-    // Expected: a key with no value does not make an entry valid.
-    it('DEFECT: a title with no value makes the entry valid', () => {
-      expect(parseFile('---\ntitle:\n---\n')).toEqual({ title: [] })
+    it('should not accept an entry whose only one has no value', () => {
+      expect(parseFile('---\ntitle:\n---\n')).toBeNull()
     })
   })
 })

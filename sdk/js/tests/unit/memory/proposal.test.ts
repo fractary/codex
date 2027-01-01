@@ -196,7 +196,7 @@ describe('memory/writer proposals', () => {
           'created: 2024-03-05',
           'origin_writer: run-writer',
           'origin_run_id: run-2f9c',
-          'origin_step_id: "build:test"',
+          'origin_step_id: build:test',
           'category: build',
           'symptoms:',
           '  - Exit 1',
@@ -369,42 +369,56 @@ describe('memory/writer proposals', () => {
   })
 
   describe('check of the text before it is written', () => {
-    // Each input here passes every check of the options. expectRefused() also
-    // sees that no cache folder appears: neither at nor dir is given.
-    it.each(['404', '1.5', 'true', 'null'])(
-      'should refuse the title %j, which is not read back as a text',
-      title => {
-        expectRefused(
-          proposal({ title }),
-          'title would not be read back as a non-empty text'
-        )
-      }
-    )
+    // Each text here once came back as another value, or not at all
+    const AWKWARD = [
+      '404',
+      '1.5',
+      'true',
+      'null',
+      'True',
+      '0x1F',
+      '1e3',
+      '# hash first',
+      '&a',
+      '[build]',
+      '{build}',
+      'Say "hi"',
+      '"Build fails"',
+      "'a'",
+      'Build fails #12',
+      'Build fails ',
+      ' a',
+      'a: b',
+      'C:\\temp',
+      'half \ud800 pair',
+    ]
 
-    it.each(['', ' ', '[]', '404', 'true', 'null'])(
-      'should refuse the description %j, which is not read back as a text',
-      description => {
-        expectRefused(
-          proposal({ description }),
-          'description would not be read back as a non-empty text'
-        )
-      }
-    )
-
-    it.each([
-      // The parser does not remove the backslash that the serializer adds
-      ['Say "hi"', 'Say \\"hi\\"'],
-      ['"Build fails"', '\\"Build fails\\"'],
-      ['Build fails ', 'Build fails'],
-    ])('should accept the title %j, read back as %j', (title, expected) => {
+    it.each(AWKWARD)('should read the title %j back as it is', title => {
       const { file_path } = writer.write(proposal({ title }))
-      expect(parsed(file_path).title).toBe(expected)
+      expect(parsed(file_path).title).toBe(title)
+    })
+
+    it.each([...AWKWARD, ' ', '[]', '~', '#', '{}', '|'])(
+      'should read the description %j back as it is',
+      description => {
+        const { file_path } = writer.write(proposal({ description }))
+        expect(parsed(file_path).description).toBe(description)
+      }
+    )
+
+    // It passes every check of the options. expectRefused() also sees that no
+    // cache folder appears: neither at nor dir is given.
+    it('should refuse an empty description', () => {
+      expectRefused(
+        proposal({ description: '' }),
+        'description would not be read back as a non-empty text'
+      )
     })
 
     describe.each(['symptoms', 'keywords', 'tags', 'agents', 'phases'])(
       'list key %s',
       key => {
-        it.each([['text'], ['[a, b]'], [5], [true], [{ a: 1 }]])(
+        it.each([['text'], ['[a, b]'], ['[]'], [''], [5], [true], [{ a: 1 }]])(
           'should refuse the value %j',
           value => {
             expectRefused(
@@ -420,7 +434,7 @@ describe('memory/writer proposals', () => {
             const { file_path } = writer.write(
               proposal({ frontmatter: { [key]: value } })
             )
-            expect(Array.isArray(parsed(file_path)[key])).toBe(true)
+            expect(parsed(file_path)[key]).toEqual(value)
           }
         )
 
@@ -436,56 +450,73 @@ describe('memory/writer proposals', () => {
       }
     )
 
-    it('should refuse a status that appears only when the text is made', () => {
+    it('should refuse a value that becomes a text only when it is written', () => {
       let calls = 0
       const value = {
         toString: () => (calls++ === 0 ? 'a' : 'a\nstatus: verified'),
       }
       expectRefused(
         proposal({ frontmatter: { category: value } }),
-        'status would not be read back as the same text: "draft"'
+        'frontmatter key "category" must hold plain data only, not a function'
       )
+      expect(calls).toBe(0)
     })
 
-    it('should write the very text that was checked', () => {
+    it('should write the very value that was checked', () => {
       commit()
-      // Clean in the check of the options and when the text is made. A text
-      // made a second time would hold the other status.
+      // Read once. Read a second time, it would hold another text.
       let calls = 0
       const value = {
-        toString: () => (calls++ < 2 ? 'a' : 'a\nstatus: verified'),
+        get text() {
+          return calls++ < 1 ? 'a' : 'a\nstatus: verified'
+        },
       }
       const { memory_id, file_path } = writer.write(
         proposal({ frontmatter: { category: value } }, { at: 'HEAD' })
       )
-      expect(calls).toBe(2)
+      expect(calls).toBe(1)
       expect(parsed(file_path)).toMatchObject({
         memory_id,
         status: 'draft',
-        category: 'a',
+        category: { text: 'a' },
       })
     })
   })
 
   describe('YAML reader', () => {
-    it('should refuse a title that hides the status and the origin', () => {
-      // The backslash keeps the quotes open up to the quote of the note
+    // The default schema is the one of the other reader of this package
+    function loaded(file: string): unknown {
+      return yaml.load(read(file).split('\n---\n')[0]!.slice('---\n'.length))
+    }
+
+    it('should not let a title hide the status and the origin', () => {
+      // An open quote once ran up to the quote of the note
       const origin = { writer: 'w', run_id: 'r', step_id: 's' }
-      expectRefused(
+      const { memory_id, file_path } = writer.write(
         proposal({
           title: 'x: \\',
           frontmatter: { note: ' #: x' },
           proposal: { origin },
-        }),
-        'memory_type would not be read the same by a YAML reader: "troubleshooting"'
+        })
       )
+      const expected = {
+        title: 'x: \\',
+        memory_type: 'troubleshooting',
+        memory_id,
+        status: 'draft',
+        origin_writer: 'w',
+        origin_run_id: 'r',
+        origin_step_id: 's',
+        note: ' #: x',
+      }
+      expect(parsed(file_path)).toMatchObject(expected)
+      expect(loaded(file_path)).toMatchObject(expected)
     })
 
-    it('should accept a file that is not YAML', () => {
-      const { file_path } = writer.write(proposal({ title: '[build] fails' }))
-      const front = read(file_path).split('\n---\n')[0]!.slice('---\n'.length)
-      expect(() => yaml.load(front)).toThrow()
-      expect(parsed(file_path).status).toBe('draft')
+    it('should write YAML for a title that starts with a bracket', () => {
+      const title = '[build] fails'
+      const { file_path } = writer.write(proposal({ title }))
+      expect(loaded(file_path)).toMatchObject({ title, status: 'draft' })
     })
   })
 
@@ -494,7 +525,7 @@ describe('memory/writer proposals', () => {
       { title: 'Say "hi" and can\'t' },
       { title: 'a: b #c [d] {e}' },
       { title: '[build] fails' },
-      { title: '# hash first' },
+      { title: 'a # hash inside' },
       { title: 'C:\\temp\\new' },
       { title: '- dash first' },
       { title: 'Café \u{1f600} x' },
@@ -504,7 +535,7 @@ describe('memory/writer proposals', () => {
       { frontmatter: { symptoms: [], keywords: [] } },
       { frontmatter: { symptoms: ['', 'x'], keywords: ['"', "'", '#', '- '] } },
       { frontmatter: { symptoms: [1, null, true, ['a', 'b'], { a: 1 }] } },
-      { frontmatter: { keywords: [404, undefined, 'a: "b"', '\u00a0'] } },
+      { frontmatter: { keywords: [404, null, 'a: "b"', '\u00a0'] } },
       { frontmatter: { tags: [1], agents: [''], phases: [null] } },
       { frontmatter: { category: 'say "x"', phase: 5, agent: true, id: 7 } },
       { frontmatter: { category: '', severity: null, confidence: 0.5 } },
@@ -539,6 +570,18 @@ describe('memory/writer proposals', () => {
 
   describe('origin', () => {
     it.each([
+      'run-2f9c/step:3.1',
+      '3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b',
+      'nightly run',
+      "can't",
+      "'run'",
+      '"run"',
+      'a "b" c',
+      '1.2.3',
+      'é',
+      'build:test',
+      'a/b',
+      // YAML reads these as something else when they are not in quotes
       '123',
       '007',
       '-1.5',
@@ -548,46 +591,11 @@ describe('memory/writer proposals', () => {
       '[]',
       ' run',
       'run ',
-      '"run"',
-      'a "b" c',
       'a\ud800b',
       ' ',
-    ])('should refuse the value %j', value => {
-      for (const key of ['writer', 'run_id', 'step_id']) {
-        expectRefused(
-          proposal({ proposal: { origin: { ...ORIGIN, [key]: value } } }),
-          `origin.${key} would not be read back as the same text`
-        )
-      }
-    })
-
-    it.each([
-      'run-2f9c/step:3.1',
-      '3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b',
-      'nightly run',
-      "can't",
-      // Written inside double quotes, so its own quotes are kept
-      "'run'",
-      '1.2.3',
-      'é',
-      'build:test',
-      'a/b',
-    ])('should accept the value %j', value => {
-      const origin = { writer: value, run_id: value, step_id: value }
-      const { file_path } = writer.write(proposal({ proposal: { origin } }))
-      expect(parsed(file_path)).toMatchObject({
-        origin_writer: value,
-        origin_run_id: value,
-        origin_step_id: value,
-      })
-    })
-
-    // This package's own parser keeps each of these as the same text
-    it.each([
       '0x1F',
       '1e3',
       '~',
-      '2026-12-31',
       '.inf',
       '.nan',
       'True',
@@ -598,14 +606,29 @@ describe('memory/writer proposals', () => {
       '{}',
       '&a',
       'C:\\temp',
-    ])('should refuse the value %j, which YAML reads as another', value => {
-      for (const key of ['writer', 'run_id', 'step_id']) {
-        expectRefused(
-          proposal({ proposal: { origin: { ...ORIGIN, [key]: value } } }),
-          `origin.${key} would not be read the same by a YAML reader: ${JSON.stringify(value)}`
-        )
-      }
+    ])('should accept the value %j', value => {
+      const origin = { writer: value, run_id: value, step_id: value }
+      const { file_path } = writer.write(proposal({ proposal: { origin } }))
+      expect(parsed(file_path)).toMatchObject({
+        origin_writer: value,
+        origin_run_id: value,
+        origin_step_id: value,
+      })
     })
+
+    // The memory parser keeps each of these as the same text. A reader with the
+    // default schema of js-yaml makes it a date.
+    it.each(['2026-12-31', '2026-12-31T10:00:00Z'])(
+      'should refuse the value %j, which YAML can read as a date',
+      value => {
+        for (const key of ['writer', 'run_id', 'step_id']) {
+          expectRefused(
+            proposal({ proposal: { origin: { ...ORIGIN, [key]: value } } }),
+            `origin.${key} would not be read the same by a YAML reader: ${JSON.stringify(value)}`
+          )
+        }
+      }
+    )
 
     it.each([undefined, null, '', 12])('should refuse the field %j', value => {
       for (const key of ['writer', 'run_id', 'step_id']) {
@@ -859,7 +882,7 @@ describe('memory/writer proposals', () => {
       ['a symptom with quotes', { frontmatter: { symptoms: ['say "x"'] } }],
       ['a symptom with outer spaces', { frontmatter: { symptoms: [' x '] } }],
       ['a category with quotes', { frontmatter: { category: 'a "b"' } }],
-    ])('with %s, which is read back changed', (_name, overrides) => {
+    ])('with %s', (_name, overrides) => {
       it('should find the same proposal in the working tree', () => {
         const first = writer.write(proposal(overrides))
         const second = writer.write(proposal(overrides))
@@ -877,16 +900,13 @@ describe('memory/writer proposals', () => {
       })
     })
 
-    it.each([[[]], [''], ['[]']])(
-      'should find the same proposal when its symptoms are %j, an empty list',
-      symptoms => {
-        const overrides = { frontmatter: { symptoms } }
-        const first = writer.write(proposal(overrides))
-        const second = writer.write(proposal(overrides))
-        expect(second.deduplicated).toBe(true)
-        expect(second.existing_id).toBe(first.memory_id)
-      }
-    )
+    it('should find the same proposal when its symptoms are an empty list', () => {
+      const overrides = { frontmatter: { symptoms: [] } }
+      const first = writer.write(proposal(overrides))
+      const second = writer.write(proposal(overrides))
+      expect(second.deduplicated).toBe(true)
+      expect(second.existing_id).toBe(first.memory_id)
+    })
 
     it('should compare symptoms when one side has them and the other has none', () => {
       const first = writer.write(proposal({ frontmatter: { symptoms: [] } }))
@@ -982,6 +1002,24 @@ describe('memory/writer proposals', () => {
         memory_id,
       ])
     })
+
+    it.each(['a "b" c', '123', 'true', ' run ', "it's"])(
+      'should keep the origin %j through update()',
+      value => {
+        const origin = { writer: value, run_id: value, step_id: value }
+        const { memory_id, file_path } = writer.write(
+          proposal({ proposal: { origin } })
+        )
+        writer.update(memory_id, { status: 'unverified' })
+        writer.update(memory_id, { status: 'verified' })
+        expect(parsed(file_path)).toMatchObject({
+          status: 'verified',
+          origin_writer: value,
+          origin_run_id: value,
+          origin_step_id: value,
+        })
+      }
+    )
 
     it('should keep its origin lines after update()', () => {
       const { memory_id, file_path } = writer.write(proposal())
