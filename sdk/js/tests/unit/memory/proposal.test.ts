@@ -179,7 +179,7 @@ describe('memory/writer proposals', () => {
       const result = writer.write(
         proposal({ frontmatter: { category: 'build', symptoms: ['Exit 1'] } })
       )
-      const id = 'MEM-TS-001-build-fails-on-missing-module'
+      const id = 'MEM-TS-hac279c01a7-build-fails-on-missing-module'
       expect(result).toEqual({
         memory_id: id,
         file_path: path.join(root, MEMORY_DIR, 'troubleshooting', `${id}.md`),
@@ -447,16 +447,23 @@ describe('memory/writer proposals', () => {
       )
     })
 
-    it('should check the text with the final ID too', () => {
+    it('should write the very text that was checked', () => {
       commit()
+      // Clean in the check of the options and when the text is made. A text
+      // made a second time would hold the other status.
       let calls = 0
       const value = {
         toString: () => (calls++ < 2 ? 'a' : 'a\nstatus: verified'),
       }
-      expectRefused(
-        proposal({ frontmatter: { category: value } }, { at: 'HEAD' }),
-        'status would not be read back as the same text: "draft"'
+      const { memory_id, file_path } = writer.write(
+        proposal({ frontmatter: { category: value } }, { at: 'HEAD' })
       )
+      expect(calls).toBe(2)
+      expect(parsed(file_path)).toMatchObject({
+        memory_id,
+        status: 'draft',
+        category: 'a',
+      })
     })
   })
 
@@ -702,7 +709,7 @@ describe('memory/writer proposals', () => {
       const dir = path.join(root, 'some/where')
       const { file_path } = writer.write(proposal({ title: 'One' }, { dir }))
       expect(file_path).toBe(
-        path.join(dir, 'troubleshooting/MEM-TS-001-one.md')
+        path.join(dir, 'troubleshooting/MEM-TS-h17280a3a32-one.md')
       )
       expect(fs.existsSync(file_path)).toBe(true)
     })
@@ -712,22 +719,22 @@ describe('memory/writer proposals', () => {
         proposal({ title: 'One' }, { dir: 'out/new' })
       )
       expect(file_path).toBe(
-        path.join(root, 'out/new/troubleshooting/MEM-TS-001-one.md')
+        path.join(root, 'out/new/troubleshooting/MEM-TS-h17280a3a32-one.md')
       )
       expect(fs.existsSync(file_path)).toBe(true)
     })
 
-    it('should count the sequence in that folder', () => {
+    it('should take no number from that folder or from the memory folder', () => {
       putEntry('MEM-TS-041-old', ['title: Old'])
       const inDir = { dir: 'out' }
       expect(writer.write(proposal({ title: 'One' }, inDir)).memory_id).toBe(
-        'MEM-TS-001-one'
+        'MEM-TS-h17280a3a32-one'
       )
       expect(writer.write(proposal({ title: 'Two' }, inDir)).memory_id).toBe(
-        'MEM-TS-002-two'
+        'MEM-TS-h013a4a78ec-two'
       )
       expect(writer.write(proposal({ title: 'Three' })).memory_id).toBe(
-        'MEM-TS-042-three'
+        'MEM-TS-ha596940d45-three'
       )
     })
 
@@ -763,7 +770,7 @@ describe('memory/writer proposals', () => {
     it('should use the configured memory folder without it', () => {
       const custom = new MemoryWriter(root, { memoryDir: 'notes' })
       expect(custom.write(proposal({ title: 'One' })).file_path).toBe(
-        path.join(root, 'notes/troubleshooting/MEM-TS-001-one.md')
+        path.join(root, 'notes/troubleshooting/MEM-TS-h17280a3a32-one.md')
       )
     })
   })

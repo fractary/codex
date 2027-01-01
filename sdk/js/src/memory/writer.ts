@@ -7,7 +7,17 @@
  * Based on SPEC-00034: Codex Memory System.
  */
 
-import { readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync } from 'fs'
+import { createHash } from 'crypto'
+import {
+  readFileSync,
+  readdirSync,
+  existsSync,
+  writeFileSync,
+  mkdirSync,
+  openSync,
+  closeSync,
+  unlinkSync,
+} from 'fs'
 import { join, resolve } from 'path'
 import yaml from 'js-yaml'
 import {
@@ -330,6 +340,23 @@ function checkProposal(options: MemoryWriteOptions): CheckedProposal {
 }
 
 /**
+ * Make the ID of a proposal: MEM-<prefix>-h<10 hex characters>-<slug>
+ *
+ * The characters are the start of a hash of the type, the title and the
+ * origin, so writers that share no folder give different IDs to different
+ * proposals, and the same proposal always gets the same ID. They are hashed as
+ * a JSON list, so that two sets of values never give the same text. The h
+ * keeps a hash of digits only from being read as a sequence number. See
+ * docs/specs/memory-for-runs.md (MR3).
+ */
+function makeProposalId(proposal: CheckedProposal): string {
+  const { memory_type, title, origin } = proposal
+  const source = JSON.stringify([memory_type, title, origin.writer, origin.run_id, origin.step_id])
+  const hash = createHash('sha256').update(source, 'utf-8').digest('hex').slice(0, 10)
+  return `MEM-${MEMORY_TYPE_PREFIXES[memory_type]}-h${hash}-${sanitizeSlug(title)}`
+}
+
+/**
  * Make the text of a proposal, and throw unless it is read back as it should
  *
  * The checks of the options should leave nothing that changes the status or
@@ -616,32 +643,64 @@ export class MemoryWriter {
    * Write a memory as a proposal
    *
    * The status is always draft and the origin is the one in the proposal
-   * option. See docs/specs/memory-for-runs.md (MR2).
+   * option. The ID holds a hash in place of a sequence number, and a file
+   * already at its path is the first write of the same proposal: it is left as
+   * it is. See docs/specs/memory-for-runs.md (MR2, MR3).
    */
   private writeProposal(options: MemoryWriteOptions): MemoryWriteResult {
     const proposal = checkProposal(options)
-    const { memory_type, title, dir } = proposal
-    const prefix = MEMORY_TYPE_PREFIXES[memory_type]
-    const slug = sanitizeSlug(title)
+    const { memory_type, dir } = proposal
+    const memoryId = makeProposalId(proposal)
 
-    // The ID is not known yet. A refused proposal must not get as far as the
-    // duplicate check, which can write the index file.
-    const draftText = buildProposalText(proposal, `MEM-${prefix}-000-${slug}`)
-
-    const duplicate = this.findProposalDuplicate(draftText, memory_type, proposal.at)
-    if (duplicate) return duplicate
+    // A refused proposal must not get as far as the duplicate check, which can
+    // write the index file.
+    const fileContent = buildProposalText(proposal, memoryId)
 
     const root = dir === undefined
       ? resolve(join(this.projectRoot, this.config.memoryDir))
       : resolve(this.projectRoot, dir)
     const typeDir = join(root, memory_type)
-    const seq = getNextSequence(typeDir, prefix)
-    const memoryId = `MEM-${prefix}-${String(seq).padStart(3, '0')}-${slug}`
-    const fileContent = buildProposalText(proposal, memoryId)
-
     const filePath = join(typeDir, `${memoryId}.md`)
+    const alreadyWritten: MemoryWriteResult = {
+      memory_id: memoryId,
+      file_path: filePath,
+      deduplicated: true,
+      existing_id: memoryId,
+    }
+
+    // Before the duplicate check, so that a repeat gets the same answer
+    // whatever the other entries are
+    if (existsSync(filePath)) return alreadyWritten
+
+    const duplicate = this.findProposalDuplicate(memoryId, fileContent, memory_type, proposal.at)
+    if (duplicate) return duplicate
+
     mkdirSync(typeDir, { recursive: true })
-    writeFileSync(filePath, fileContent, 'utf-8')
+    let fd: number
+    try {
+      // wx fails when the file exists: another process may have written the
+      // same proposal since the check above
+      fd = openSync(filePath, 'wx')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return alreadyWritten
+      throw error
+    }
+    try {
+      try {
+        writeFileSync(fd, fileContent, 'utf-8')
+      } finally {
+        closeSync(fd)
+      }
+    } catch (error) {
+      // A file left empty or cut short would be taken for the first write of
+      // the proposal on every retry
+      try {
+        unlinkSync(filePath)
+      } catch {
+        // The error of the write says more
+      }
+      throw error
+    }
 
     // With a folder of its own, a proposal changes nothing else in the project
     if (dir === undefined) this.searcher.invalidateIndex()
@@ -654,13 +713,17 @@ export class MemoryWriter {
   }
 
   /**
-   * Find an entry that a proposal duplicates (>0.95 similarity)
+   * Find an entry that a proposal duplicates (same ID, or >0.95 similarity)
+   *
+   * An entry with the ID of the proposal is the same proposal, also when its
+   * type or its text was changed since.
    *
    * Unlike checkDuplicate, it compares the title and the type given as options.
    * The proposal is compared as it is read back from its text, because existing
    * entries are read that way: quotes and outer spaces do not come back the same.
    */
   private findProposalDuplicate(
+    memoryId: string,
     text: string,
     memory_type: MemoryType,
     at: string | undefined,
@@ -670,8 +733,10 @@ export class MemoryWriter {
     let commitId: string | undefined
     let entries: Array<{ frontmatter: MemoryFrontmatter; path: string }>
     if (at === undefined) {
+      // Every type, because the type of an entry with the same ID may have
+      // been changed since
       entries = this.searcher
-        .search({ memory_type, limit: Number.MAX_SAFE_INTEGER })
+        .search({ limit: Number.MAX_SAFE_INTEGER })
         .map(result => ({ frontmatter: result.entry.frontmatter, path: result.filePath }))
     } else {
       const reader = new MemoryCommitReader(this.projectRoot, this.config)
@@ -680,25 +745,30 @@ export class MemoryWriter {
       entries = reader.list({ at: commitId })
     }
 
-    for (const { frontmatter: fm, path } of entries) {
-      if (fm.memory_type !== memory_type) continue
+    // An old entry may have only the legacy id
+    const idOf = (fm: MemoryFrontmatter): string => String(fm.memory_id ?? '') || String(fm.id ?? '')
+    const isSimilar = (fm: MemoryFrontmatter): boolean => {
+      if (fm.memory_type !== memory_type) return false
       const existing = comparableFields(fm)
       // With no title to compare, the type alone would make it a duplicate
-      if (!existing.title) continue
-      if (calculateSimilarity(existing as MemoryFrontmatter, candidate) <= 0.95) continue
-
-      // An old entry may have only the legacy id
-      const existingId = String(fm.memory_id ?? '') || String(fm.id ?? '')
-      return {
-        memory_id: existingId,
-        file_path: path,
-        deduplicated: true,
-        existing_id: existingId,
-        ...(commitId === undefined ? {} : { existing_commit: commitId }),
-      }
+      if (!existing.title) return false
+      return calculateSimilarity(existing as MemoryFrontmatter, candidate) > 0.95
     }
 
-    return null
+    // The entry with the same ID comes before one that is only similar
+    const found =
+      entries.find(entry => idOf(entry.frontmatter) === memoryId) ??
+      entries.find(entry => isSimilar(entry.frontmatter))
+    if (!found) return null
+
+    const existingId = idOf(found.frontmatter)
+    return {
+      memory_id: existingId,
+      file_path: found.path,
+      deduplicated: true,
+      existing_id: existingId,
+      ...(commitId === undefined ? {} : { existing_commit: commitId }),
+    }
   }
 
   /**
