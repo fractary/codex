@@ -7,7 +7,7 @@
  * Based on SPEC-00034: Codex Memory System.
  */
 
-import { createHash } from 'crypto'
+import { createHash, randomBytes } from 'crypto'
 import {
   readFileSync,
   readdirSync,
@@ -16,9 +16,11 @@ import {
   mkdirSync,
   openSync,
   closeSync,
+  fsyncSync,
+  linkSync,
   unlinkSync,
 } from 'fs'
-import { join, resolve } from 'path'
+import { basename, dirname, join, resolve } from 'path'
 import yaml from 'js-yaml'
 import {
   type MemoryConfig,
@@ -491,6 +493,89 @@ function buildProposalText(proposal: CheckedProposal, memoryId: string): string 
 }
 
 /**
+ * What linkSync fails with where the file system has no hard links
+ */
+const NO_HARD_LINK_CODES: ReadonlyArray<string | undefined> = ['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']
+
+/**
+ * Write a new file that is at its path only when it is whole
+ *
+ * Returns false, and leaves the file as it is, when one is already there.
+ *
+ * The text is written under a temporary name in the same folder and then
+ * linked to the path. A process killed before the link leaves only the
+ * temporary file, which nothing reads: its name does not end in .md. Where the
+ * file system has no hard links, the file is written in place. See
+ * docs/specs/memory-for-runs.md (section 9).
+ */
+function writeWholeFile(filePath: string, text: string): boolean {
+  const random = randomBytes(6).toString('hex')
+  const temporary = join(dirname(filePath), `.${basename(filePath)}.${random}.tmp`)
+  const fd = openSync(temporary, 'wx')
+  try {
+    try {
+      writeFileSync(fd, text, 'utf-8')
+      // On disk before the link, so that the path never leads to a cut text
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    try {
+      // Unlike a rename, a link fails when the path is taken: another process
+      // may have written the same proposal since the check of the caller
+      linkSync(temporary, filePath)
+      return true
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException
+      if (code === 'EEXIST') return false
+      if (!NO_HARD_LINK_CODES.includes(code)) throw error
+    }
+  } finally {
+    try {
+      unlinkSync(temporary)
+    } catch {
+      // The result of the write says more
+    }
+  }
+  return writeInPlace(filePath, text)
+}
+
+/**
+ * Write a new file straight to its path
+ *
+ * Returns false, and leaves the file as it is, when one is already there. A
+ * process killed while it writes leaves an empty or cut file.
+ */
+function writeInPlace(filePath: string, text: string): boolean {
+  let fd: number
+  try {
+    // wx fails when the file exists: another process may have written the
+    // same proposal since the check of the caller
+    fd = openSync(filePath, 'wx')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
+    throw error
+  }
+  try {
+    try {
+      writeFileSync(fd, text, 'utf-8')
+    } finally {
+      closeSync(fd)
+    }
+  } catch (error) {
+    // A file left empty or cut short would be taken for the first write of
+    // the proposal on every retry
+    try {
+      unlinkSync(filePath)
+    } catch {
+      // The error of the write says more
+    }
+    throw error
+  }
+  return true
+}
+
+/**
  * The fields that calculateSimilarity compares, without those of a type that
  * would make it throw
  */
@@ -743,7 +828,8 @@ export class MemoryWriter {
    * The status is always draft and the origin is the one in the proposal
    * option. The ID holds a hash in place of a sequence number, and a file
    * already at its path is the first write of the same proposal: it is left as
-   * it is. See docs/specs/memory-for-runs.md (MR2, MR3).
+   * it is. Where the file system has hard links, a file appears at that path only
+   * when it is whole. See docs/specs/memory-for-runs.md (MR2, MR3, section 9).
    */
   private writeProposal(options: MemoryWriteOptions): MemoryWriteResult {
     const proposal = checkProposal(options)
@@ -774,31 +860,7 @@ export class MemoryWriter {
     if (duplicate) return duplicate
 
     mkdirSync(typeDir, { recursive: true })
-    let fd: number
-    try {
-      // wx fails when the file exists: another process may have written the
-      // same proposal since the check above
-      fd = openSync(filePath, 'wx')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return alreadyWritten
-      throw error
-    }
-    try {
-      try {
-        writeFileSync(fd, fileContent, 'utf-8')
-      } finally {
-        closeSync(fd)
-      }
-    } catch (error) {
-      // A file left empty or cut short would be taken for the first write of
-      // the proposal on every retry
-      try {
-        unlinkSync(filePath)
-      } catch {
-        // The error of the write says more
-      }
-      throw error
-    }
+    if (!writeWholeFile(filePath, fileContent)) return alreadyWritten
 
     // With a folder of its own, a proposal changes nothing else in the project
     if (dir === undefined) this.searcher.invalidateIndex()
