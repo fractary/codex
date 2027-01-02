@@ -30,13 +30,16 @@ export interface FileInfo {
  * @param targetFiles - Files in the target
  * @param options - Sync options
  * @param config - Sync configuration
+ * @param heldBack - Reason for each source file that is not sent because of
+ *   what it holds. Its copy in the target is deleted, whatever options.delete is
  * @returns Sync plan
  */
 export function createSyncPlan(
   sourceFiles: FileInfo[],
   targetFiles: FileInfo[],
   options: SyncOptions,
-  config: SyncConfig
+  config: SyncConfig,
+  heldBack: ReadonlyMap<string, string> = new Map()
 ): SyncPlan {
   const direction = options.direction ?? config.defaultDirection
   const targetMap = new Map(targetFiles.map((f) => [f.path, f]))
@@ -71,6 +74,26 @@ export function createSyncPlan(
     }
 
     const targetFile = targetMap.get(sourceFile.path)
+
+    const heldBackReason = heldBack.get(sourceFile.path)
+    if (heldBackReason !== undefined) {
+      skipped.push({
+        path: sourceFile.path,
+        operation: 'skip',
+        size: sourceFile.size,
+        reason: heldBackReason,
+      })
+      if (targetFile) {
+        // Sent earlier - take it out of the target again
+        files.push({
+          path: targetFile.path,
+          operation: 'delete',
+          size: targetFile.size,
+          reason: heldBackReason,
+        })
+      }
+      continue
+    }
 
     if (!targetFile) {
       // File doesn't exist in target - create it

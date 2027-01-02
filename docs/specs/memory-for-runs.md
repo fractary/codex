@@ -141,7 +141,7 @@ All seven are answered in §9.
 
 ## 9. Answers of the owner
 
-Given on 2027-01-01. Question 2 was answered earlier, with the go for MR2 to MR5. Pull request #111 added the tests, and #112 to #115 built MR4, MR5, MR2 and MR3. Pull requests #117 to #120 then built the four matters of the second table. Nothing else in this section is built.
+Given on 2027-01-01. Question 2 was answered earlier, with the go for MR2 to MR5. Pull request #111 added the tests, and #112 to #115 built MR4, MR5, MR2 and MR3. Pull requests #117 to #120 then built the four matters of the second table, and #123 built the first half of MR7. Nothing else in this section is built.
 
 **To the questions of §8.**
 
@@ -170,6 +170,8 @@ Given on 2027-01-01. Question 2 was answered earlier, with the go for MR2 to MR5
 - **Writing.** `write()`, `update()` and proposal mode write with `js-yaml`. A value must be plain data: a text, a finite number, a boolean, null, or a list or a plain object of those. A key `<<` is refused. The finished text must read back the same, and must load with the default schema of `js-yaml`, before anything is written. The value of a top-level key that starts with `origin_` is written in quotes when it looks like a date, so that a standard YAML reader takes it as text.
 - **`update()`.** It keeps the body byte for byte, the line endings of the file, and every key. It accepts a key of any name. It refuses a file whose front matter is not YAML and holds a line that the line reader cannot read, and leaves that file as it is.
 - **Existing entries.** A file that the old serializer wrote reads differently where its text is YAML syntax. `title: Fix #12` reads as `Fix`. A backslash inside double quotes is an escape. A value with no quotes that starts with `[`, `{` or `&` is a list, a map or an anchor. The next `update()` writes that reading back. The 27 memory and template files that were checked hold no such text.
+
+**MR7, first half (#123).** The key is `sync.to_codex.memory_statuses`. Without it every entry is sent. With it, a send takes an entry only when its status is in the list, and an entry with no status is not sent. An entry is a file under `memory/**` or `.fractary/codex/memory/**` whose front matter reads as one. When an entry that is held back has a copy in the codex repository, the send removes that copy, so an entry that was deprecated does not stay there as a kept one. The owner chose this on 2027-01-02. A pull is not changed, and a project that already pulled such an entry keeps its copy. The second half of MR7, the commit that a pull read, is not built. Nothing writes the sync manifest today, so the pull will start to write one, in the cache folder.
 
 **Still open after #120.**
 

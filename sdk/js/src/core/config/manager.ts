@@ -14,6 +14,7 @@
 import * as fs from 'fs/promises'
 import * as path from 'path'
 import { ValidationError } from '../../errors/index.js'
+import { checkMemoryStatuses } from '../../sync/memory-statuses.js'
 import { CONFIG_SCHEMA_VERSION, generateSyncConfigFromPreset, type SyncPresetConfig } from './sync-presets.js'
 
 // ===== Shared Infrastructure Types =====
@@ -697,6 +698,22 @@ export async function writeUnifiedConfig(config: UnifiedConfig, outputPath: stri
   await fs.writeFile(outputPath, yamlContent, 'utf-8')
 }
 
+/**
+ * Keep the memory statuses of an existing sync config when another replaces it
+ *
+ * No preset names them, so without this a new preset would send every entry.
+ */
+function keepMemoryStatuses(
+  sync: SyncPresetConfig,
+  existing: SyncPresetConfig | undefined
+): SyncPresetConfig {
+  const statuses = existing?.to_codex?.memory_statuses
+  if (statuses === undefined || sync.to_codex?.memory_statuses !== undefined) {
+    return sync
+  }
+  return { ...sync, to_codex: { ...sync.to_codex, memory_statuses: statuses } }
+}
+
 export function mergeUnifiedConfigs(existing: UnifiedConfig, updates: UnifiedConfig): UnifiedConfig {
   const merged: UnifiedConfig = {}
 
@@ -716,7 +733,9 @@ export function mergeUnifiedConfigs(existing: UnifiedConfig, updates: UnifiedCon
       organization: updates.codex?.organization || existing.codex?.organization || 'default',
       project: updates.codex?.project || existing.codex?.project || 'default',
       codex_repo: updates.codex?.codex_repo || existing.codex?.codex_repo || '',
-      sync: updates.codex?.sync || existing.codex?.sync,
+      sync: updates.codex?.sync
+        ? keepMemoryStatuses(updates.codex.sync, existing.codex?.sync)
+        : existing.codex?.sync,
       remotes: {
         ...(existing.codex?.remotes || {}),
         ...(updates.codex?.remotes || {}),
@@ -910,7 +929,7 @@ export class ConfigManager {
         codex.codex_repo
       )
       if (syncConfig) {
-        codex.sync = syncConfig
+        codex.sync = keepMemoryStatuses(syncConfig, codex.sync)
         fieldsUpdated.push('sync')
       }
     }
@@ -1037,6 +1056,15 @@ export class ConfigManager {
 
     // Validate sync preset names
     if (codex.sync) {
+      try {
+        checkMemoryStatuses(codex.sync.to_codex?.memory_statuses)
+      } catch (error) {
+        errors.push({
+          field: 'codex.sync.to_codex.memory_statuses',
+          message: (error as Error).message,
+          severity: 'error',
+        })
+      }
       if (!codex.sync.to_codex?.include?.length) {
         warnings.push({
           field: 'codex.sync.to_codex.include',

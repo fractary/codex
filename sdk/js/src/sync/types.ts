@@ -4,6 +4,8 @@
  * Type definitions for the synchronization system.
  */
 
+import type { MemoryStatus } from '../memory/types.js'
+
 /**
  * Sync direction
  */
@@ -28,7 +30,7 @@ export interface FileSyncStatus {
   mtime?: number
   /** Content hash */
   hash?: string
-  /** Reason for skip or conflict */
+  /** Reason for skip or conflict, or for the removal of a held-back entry */
   reason?: string
 }
 
@@ -168,6 +170,11 @@ export interface DirectionalSyncConfig {
   include: string[]
   /** Patterns to exclude (optional) */
   exclude?: string[]
+  /**
+   * Statuses of the memory entries that are sent. Read for to_codex only.
+   * Without it every entry is sent, and with an empty list none is.
+   */
+  memory_statuses?: MemoryStatus[]
 }
 
 /**

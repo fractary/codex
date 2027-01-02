@@ -11,6 +11,7 @@
  */
 
 import { ValidationError } from '../../errors/index.js'
+import type { MemoryStatus } from '../../memory/types.js'
 
 /**
  * Configuration schema version
@@ -24,6 +25,8 @@ export interface SyncPresetConfig {
   to_codex: {
     include: string[]
     exclude?: string[]
+    /** Statuses of the memory entries that are sent. No preset sets it. */
+    memory_statuses?: MemoryStatus[]
   }
   from_codex: {
     include: string[]

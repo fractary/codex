@@ -136,6 +136,29 @@ codex:
 - `{project}` → your project name
 - `{codex_repo}` → your codex repository name
 
+### Memory Entries by Status
+
+`to_codex.memory_statuses` lists the statuses of the memory entries that are sent to the codex repository. Without the key every entry is sent.
+
+```yaml
+codex:
+  sync:
+    to_codex:
+      include:
+        - docs/**
+        - .fractary/codex/memory/**
+      memory_statuses: [unverified, verified]
+```
+
+- **Values:** a list of `draft`, `unverified`, `verified` and `deprecated`. Anything else is an error. An empty list sends no entry.
+- **Which files:** files under `memory/**` and `.fractary/codex/memory/**` whose front matter names a `title`, a `memory_id` or an `id`. Any other file is sent as before, also in those folders. The `include` patterns still decide which files are looked at.
+- **No status:** an entry with no status, or with one that is not a text, is not sent.
+- **Entries sent earlier:** when an entry leaves the list, for example because it was deprecated, the next sync with `--direction to-codex` removes it from the codex repository. So does the first one after the key is set, for entries that were sent before. Your local file stays. A project that already pulled the entry keeps its copy. An entry that you deleted locally is not removed by this key.
+
+The output of `sync` lists each entry that is held back, with the reason, and `--dry-run` also shows what would be removed.
+
+The key applies to sending only. `from_codex` does not read it.
+
 See [Configuration Reference](../configuration.md#sync-configuration) for full sync config options.
 
 ---

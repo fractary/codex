@@ -96,6 +96,8 @@ sync:
 
 **Placeholders:** `{org}`, `{project}`, `{codex_repo}` are expanded from config values.
 
+**Memory entries:** `to_codex.memory_statuses` limits which memory entries are sent, by their status. See [Memory Entries by Status](../features/sync.md#memory-entries-by-status).
+
 ### Example Use Cases
 
 **Share schemas between projects:**

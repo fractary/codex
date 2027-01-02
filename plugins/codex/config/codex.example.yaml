@@ -25,6 +25,9 @@ sync:
     exclude:
       - "*.tmp"
       - "_archive/**"
+    # Statuses of the memory entries to send (default: all). An entry with another
+    # status, or with none, is not sent, and is removed from codex if it was sent before.
+    # memory_statuses: [unverified, verified]
 
   # Files to pull FROM codex repository TO local
   # Use codex:// URIs with placeholders: {org}, {codex_repo}

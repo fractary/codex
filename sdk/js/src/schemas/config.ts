@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MEMORY_STATUSES } from '../memory/types.js'
 
 /**
  * Schema for auto-sync patterns
@@ -85,7 +86,10 @@ export type FromCodexSyncConfig = z.infer<typeof FromCodexSyncConfigSchema>
 export const DirectionalSyncSchema = z.object({
   // New format (v0.7.0+) - Recommended
   // Patterns for files to push from this project to codex (plain paths)
-  to_codex: DirectionalSyncConfigSchema.optional(),
+  to_codex: DirectionalSyncConfigSchema.extend({
+    // Statuses of the memory entries that are sent (all when absent)
+    memory_statuses: z.array(z.enum(MEMORY_STATUSES)).optional(),
+  }).optional(),
 
   // Patterns for files to pull from codex to this project (codex:// URIs required)
   from_codex: FromCodexSyncConfigSchema.optional(),
