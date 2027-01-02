@@ -27,6 +27,8 @@ export interface McpServerConfig {
   version?: string
   /** CodexClient instance */
   client: CodexClient
+  /** Root folder of the project whose memory is read (default: the current directory) */
+  projectRoot?: string
 }
 
 /**
@@ -36,7 +38,7 @@ export interface McpServerConfig {
  * Codex functionality as MCP tools and resources.
  */
 export class McpServer {
-  private config: Required<Omit<McpServerConfig, 'client'>> & Pick<McpServerConfig, 'client'>
+  private config: Required<Omit<McpServerConfig, 'client' | 'projectRoot'>> & Pick<McpServerConfig, 'client'>
   private toolContext: ToolHandlerContext
 
   constructor(config: McpServerConfig) {
@@ -48,6 +50,7 @@ export class McpServer {
 
     this.toolContext = {
       client: config.client,
+      projectRoot: config.projectRoot,
     }
   }
 

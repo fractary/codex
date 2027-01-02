@@ -18,6 +18,9 @@ export {
   handleCacheStats,
   handleCacheHealth,
   handleFileSourcesList,
+  handleMemoryList,
+  handleMemoryShow,
+  handleMemorySearch,
   type ToolHandlerContext,
 } from './tools.js'
 
@@ -33,6 +36,9 @@ export type {
   CacheClearToolArgs,
   CacheStatsToolArgs,
   CacheHealthToolArgs,
+  MemoryListToolArgs,
+  MemoryShowToolArgs,
+  MemorySearchToolArgs,
   ToolResult,
   ResourceContent,
 } from './types.js'

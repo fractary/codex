@@ -45,7 +45,7 @@ describe('MCP Tools', () => {
 
   describe('CODEX_TOOLS', () => {
     it('should export all required tools', () => {
-      expect(CODEX_TOOLS).toHaveLength(6)
+      expect(CODEX_TOOLS).toHaveLength(9)
       const toolNames = CODEX_TOOLS.map((t) => t.name)
       expect(toolNames).toContain('codex_document_fetch')
       expect(toolNames).toContain('codex_cache_list')
@@ -53,6 +53,9 @@ describe('MCP Tools', () => {
       expect(toolNames).toContain('codex_cache_stats')
       expect(toolNames).toContain('codex_cache_health')
       expect(toolNames).toContain('codex_file_sources_list')
+      expect(toolNames).toContain('codex_memory_list')
+      expect(toolNames).toContain('codex_memory_show')
+      expect(toolNames).toContain('codex_memory_search')
     })
 
     it('should not contain search tool', () => {

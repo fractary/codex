@@ -5,6 +5,8 @@
  * These types align with the MCP specification.
  */
 
+import type { MemoryStatus, MemoryType } from '@fractary/codex'
+
 /**
  * MCP Tool definition
  */
@@ -84,6 +86,56 @@ export interface CacheStatsToolArgs {
 export interface CacheHealthToolArgs {
   /** Return raw JSON health check results */
   json?: boolean
+}
+
+/**
+ * Tool call arguments for memory list tool
+ */
+export interface MemoryListToolArgs {
+  /** Memory type filter */
+  type?: MemoryType
+  /** Filter by any of these statuses. Without it every status is returned */
+  status?: MemoryStatus[]
+  /** Maximum entries to return (default: no limit) */
+  limit?: number
+  /** Commit to read the entries at. Without it the working tree is read */
+  at?: string
+}
+
+/**
+ * Tool call arguments for memory show tool
+ */
+export interface MemoryShowToolArgs {
+  /** ID of the entry */
+  id: string
+  /** Commit to read the entry at. Without it the working tree is read */
+  at?: string
+}
+
+/**
+ * Tool call arguments for memory search tool
+ */
+export interface MemorySearchToolArgs {
+  /** Text that raises the score of entries that match it */
+  text?: string
+  /** Memory type filter */
+  type?: MemoryType
+  /** Category filter */
+  category?: string
+  /** Workflow phase filter */
+  phase?: string
+  /** Agent name filter */
+  agent?: string
+  /** Filter by any of these tags */
+  tags?: string[]
+  /** Filter by any of these statuses. Without it every status is returned */
+  status?: MemoryStatus[]
+  /** Maximum entries to return (default: 20) */
+  limit?: number
+  /** Commit to read the entries at. Without it the working tree is read */
+  at?: string
+  /** Whether to return the body of each entry */
+  includeBody?: boolean
 }
 
 /**
