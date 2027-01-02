@@ -59,20 +59,28 @@ function withoutEmptyKeys(fm: Record<string, unknown>): Record<string, unknown> 
   return Object.fromEntries(Object.entries(fm).filter(([, value]) => value !== undefined && value !== null))
 }
 
+/** Start of the keys that say where an entry came from */
+const ORIGIN_PREFIX = 'origin_'
+
 /**
  * Serialize frontmatter to YAML, between its --- lines
  *
  * A key with no value is left out. The core schema has no dates, so a date is
  * written without quotes. It has every type that a file is read with and more,
  * so a text such as 3.10, 007 or ~ gets quotes, which other readers need.
+ *
+ * The exception is a top-level key that starts with origin_. The default schema
+ * has dates, so there a date gets quotes, and every reader takes it as the text
+ * that was given. A run ID can be a timestamp.
  */
 function serializeFrontmatter(fm: Record<string, unknown>): string {
-  const block = yaml.dump(withoutEmptyKeys(fm), {
-    schema: yaml.CORE_SCHEMA,
-    lineWidth: -1,
-    noRefs: true,
-    sortKeys: false,
-  })
+  const dump = (part: Record<string, unknown>, schema: yaml.Schema): string =>
+    yaml.dump(part, { schema, lineWidth: -1, noRefs: true, sortKeys: false })
+
+  // One key at a time gives the same text as the whole mapping at once
+  const lines = Object.entries(withoutEmptyKeys(fm)).map(([key, value]) =>
+    dump({ [key]: value }, key.startsWith(ORIGIN_PREFIX) ? yaml.DEFAULT_SCHEMA : yaml.CORE_SCHEMA))
+  const block = lines.length > 0 ? lines.join('') : dump({}, yaml.CORE_SCHEMA)
   return `---\n${block}---`
 }
 
@@ -368,7 +376,7 @@ function checkChanges(changes: Partial<MemoryFrontmatter>): Record<string, unkno
  * Check for a key that says which entry this is, or where it came from
  */
 function isProtectedKey(key: string): boolean {
-  return key === 'memory_id' || key === 'id' || key.startsWith('origin_')
+  return key === 'memory_id' || key === 'id' || key.startsWith(ORIGIN_PREFIX)
 }
 
 /**
@@ -410,9 +418,13 @@ function readBack(text: string): Record<string, unknown> {
  *
  * This package reads front matter with js-yaml elsewhere too
  * (core/metadata/parser.ts), with its default schema. The block is taken here
- * in the same way.
+ * in the same way. An error names a key as nameOf gives it.
  */
-function checkYamlReader(text: string, expected: Record<string, string>, prefix: string = ''): void {
+function checkYamlReader(
+  text: string,
+  expected: Record<string, string>,
+  nameOf: (key: string) => string = key => key,
+): void {
   const content = Buffer.from(text, 'utf-8').toString('utf-8').replace(/\r\n/g, '\n')
   const block = content.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
   const loaded = block && loadStandardYaml(block[1]!)
@@ -420,7 +432,7 @@ function checkYamlReader(text: string, expected: Record<string, string>, prefix:
 
   for (const [key, value] of Object.entries(expected)) {
     if (loaded[key] !== value) {
-      throw invalidProposal(`${prefix}${key} would not be read the same by a YAML reader: ${JSON.stringify(value)}`)
+      throw invalidProposal(`${nameOf(key)} would not be read the same by a YAML reader: ${JSON.stringify(value)}`)
     }
   }
 }
@@ -432,12 +444,14 @@ function checkOriginValue(key: keyof MemoryProposalOrigin, value: unknown): stri
   if (LINE_BREAK.test(value)) {
     throw invalidProposal(`origin.${key} must not hold a line break`)
   }
+  // Under the key that it is written with, which decides how it is written.
   // The parser reads nothing without an ID
-  const text = serializeFrontmatter({ memory_id: 'x', [`origin_${key}`]: value })
-  if (readBack(text)[`origin_${key}`] !== value) {
+  const writtenKey = `${ORIGIN_PREFIX}${key}`
+  const text = `${serializeFrontmatter({ memory_id: 'x', [writtenKey]: value })}\n`
+  if (readBack(text)[writtenKey] !== value) {
     throw invalidProposal(`origin.${key} would not be read back as the same text: ${JSON.stringify(value)}`)
   }
-  checkYamlReader(`${serializeFrontmatter({ [key]: value })}\n`, { [key]: value }, 'origin.')
+  checkYamlReader(text, { [writtenKey]: value }, () => `origin.${key}`)
   return value
 }
 
@@ -456,7 +470,7 @@ function checkProposalFrontmatter(value: unknown): Record<string, unknown> {
     if (!READABLE_KEY.test(key)) {
       throw invalidProposal(`frontmatter key ${JSON.stringify(key)} must hold only letters, digits and underscores, and not start with a digit`)
     }
-    if (PROPOSAL_REFUSED_KEYS.has(key) || key.startsWith('origin_')) {
+    if (PROPOSAL_REFUSED_KEYS.has(key) || key.startsWith(ORIGIN_PREFIX)) {
       throw invalidProposal(`frontmatter must not name the key "${key}"`)
     }
     frontmatter[key] = checkField(field, reason => invalidProposal(`frontmatter key "${key}" ${reason}`))
