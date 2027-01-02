@@ -48,6 +48,8 @@ export interface SyncManifestEntry {
   syncedAt: number
   /** Source of last sync */
   source: 'local' | 'remote'
+  /** Commit of the codex repository that the file was read at, for a pull */
+  codexCommit?: string
 }
 
 /**
@@ -66,6 +68,11 @@ export interface SyncManifest {
   lastSync: number
   /** File entries */
   entries: Record<string, SyncManifestEntry>
+  /**
+   * Commit of the codex repository that the last pull read. An entry that the
+   * last pull did not hold keeps the commit of the pull that it came from.
+   */
+  codexCommit?: string
 }
 
 /**

@@ -191,6 +191,8 @@ The cache directory is created during `config-init` at `.fractary/codex/cache/` 
 
 To change the cache directory location, update the `configPath` option when creating a `CodexClient`, or specify an explicit `cacheDir` if constructing the cache manager directly.
 
+`sync --direction from-codex` also writes into this folder: the pulled files, and `sync-manifest.json`, which names the commit that they were read at. The cache commands do not list the manifest, and `cache-clear` leaves it in place. See [Sync Manifest](./sync.md#sync-manifest).
+
 ---
 
 ## See Also

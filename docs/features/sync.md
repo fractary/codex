@@ -163,6 +163,39 @@ See [Configuration Reference](../configuration.md#sync-configuration) for full s
 
 ---
 
+## Sync Manifest
+
+After a sync with `--direction from-codex`, the file `sync-manifest.json` at the top of the cache folder (`.fractary/codex/cache/`) says what was pulled, and from which commit of the codex repository. `.fractary/.gitignore` excludes that folder, so the file is not committed.
+
+```json
+{
+  "version": 1,
+  "org": "myorg",
+  "project": "my-project",
+  "lastSync": 1798892884072,
+  "entries": {
+    "projects/shared/docs/a.md": {
+      "path": "projects/shared/docs/a.md",
+      "hash": "e1e9237d",
+      "size": 5,
+      "syncedAt": 1798892884072,
+      "source": "remote",
+      "codexCommit": "5d63eea5561a7c11e5d5aed3b7d89da0d6294577"
+    }
+  },
+  "codexCommit": "5d63eea5561a7c11e5d5aed3b7d89da0d6294577"
+}
+```
+
+- **`codexCommit` of the manifest:** the commit that the last pull read. It is missing when git could not give the commit.
+- **`codexCommit` of an entry:** the commit that this file was read at. A file that the last pull no longer held keeps its entry, with the commit of the pull that it came from. Its copy in the cache folder stays too.
+- **When it is written:** only by a pull, also by one that finds no file. A dry run and the directions `to-codex` and `bidirectional` do not write it. A file whose copy failed is not recorded; an earlier entry for it stays.
+- **`cache-clear` does not remove it.** After `cache-clear --all` has removed pulled files, the manifest still names them. The next pull updates the entries of the files that it holds. To start again, delete the file.
+
+Nothing reads the manifest to decide what to sync. The output of a pull names the commit as well: shortened in the text, and as `codexCommit` with `--json`.
+
+---
+
 ## See Also
 
 - [Getting Started Guide](../getting-started.md) — First sync walkthrough and codex repo setup

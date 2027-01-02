@@ -427,12 +427,25 @@ export class SyncManager {
 
   /**
    * Update manifest after sync
+   *
+   * @param org - Organization
+   * @param project - Project
+   * @param syncedFiles - Files that were created, updated or deleted
+   * @param options - Side that the files came from (default: 'local'). For
+   *   'remote', also the commit of the codex repository that was read. When
+   *   that is not known, the manifest names no commit
    */
   async updateManifest(
     org: string,
     project: string,
-    syncedFiles: FileSyncStatus[]
+    syncedFiles: FileSyncStatus[],
+    options: { source?: SyncManifestEntry['source']; codexCommit?: string } = {}
   ): Promise<void> {
+    const source = options.source ?? 'local'
+    const commit =
+      source === 'remote' && options.codexCommit
+        ? { codexCommit: options.codexCommit }
+        : {}
     const manifest = await this.getOrCreateManifest(org, project)
     const now = Date.now()
 
@@ -445,12 +458,17 @@ export class SyncManager {
           hash: file.hash ?? '',
           size: file.size ?? 0,
           syncedAt: now,
-          source: 'local',
+          source,
+          ...commit,
         }
       }
     }
 
     manifest.lastSync = now
+    if (source === 'remote') {
+      delete manifest.codexCommit
+      Object.assign(manifest, commit)
+    }
     await this.saveManifest(manifest)
   }
 

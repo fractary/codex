@@ -175,6 +175,13 @@ async function execGit(repoPath: string, args: string[]): Promise<string> {
 }
 
 /**
+ * Read the full ID of the commit that a clone has checked out
+ */
+export async function readCodexCommit(repoPath: string): Promise<string> {
+  return (await execGit(repoPath, ['rev-parse', '--verify', 'HEAD'])).trim();
+}
+
+/**
  * Clone a git repository using spawn (safe from command injection)
  */
 async function gitClone(
