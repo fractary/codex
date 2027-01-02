@@ -141,7 +141,7 @@ All seven are answered in §9.
 
 ## 9. Answers of the owner
 
-Given on 2027-01-01. Question 2 was answered earlier, with the go for MR2 to MR5. Pull request #111 added the tests, and #112 to #115 built MR4, MR5, MR2 and MR3. Nothing else in this section is built.
+Given on 2027-01-01. Question 2 was answered earlier, with the go for MR2 to MR5. Pull request #111 added the tests, and #112 to #115 built MR4, MR5, MR2 and MR3. Pull requests #117 to #120 then built the four matters of the second table. Nothing else in this section is built.
 
 **To the questions of §8.**
 
@@ -155,11 +155,26 @@ Given on 2027-01-01. Question 2 was answered earlier, with the go for MR2 to MR5
 | 6 | Yes. Sync will send kept entries only by default | MR7 first ships as a setting with the default "all". The default changes in the same release as the default search (answer 3), after the same review |
 | 7 | Yes, read-only tools: list, show and search, over the same code as the command and after it. No tool that writes an entry | Proposing stays with the writer, behind code |
 
-**To what the work found.** The tests and MR2 to MR5 left four matters for the owner.
+**To what the work found.** The tests and MR2 to MR5 left four matters for the owner. All four are built.
 
-| Matter | Answer |
-|---|---|
-| The 49 defects that the tests of #111 pin | First one pull request for the four that can break or mislead a run. One malformed entry makes every search with a text throw. The index is not invalidated in the ES module build, and it misses removed files. A line break in a value given to `update()` can set the status. An entry that says `type:` is missed (C4). Then, as its own pull request and after a check against real entries, `js-yaml` replaces both hand-written parsers and the serializer. It is already a dependency |
-| What `update()` may change | It will refuse a change to `origin_writer`, `origin_run_id`, `origin_step_id` and `memory_id`, on every entry. The status stays free, because keeping and deprecating change it. This alters what an existing method does for those four keys |
-| A process killed while it writes a proposal | Today an empty file can stay at the proposal's path, and a repeat then reports the proposal as written (#115). The writer will write the text under a temporary name and link it to the final name, so that a file at the final name is always whole. Where the file system has no hard links, it writes as it does today |
-| Doc comments that import from a subpath | Three examples in the SDK import from `@fractary/codex/memory`, `@fractary/codex/references` and `@fractary/codex/types`. They will import from `@fractary/codex`, the only path the package exports |
+| Matter | Answer | Built |
+|---|---|---|
+| The 49 defects that the tests of #111 pin | First one pull request for the four that can break or mislead a run. Then, as its own pull request and after a check against real entries, `js-yaml` replaces both hand-written parsers and the serializer. It is already a dependency | #117 fixed the four. A malformed entry no longer makes a search with a text throw. The index is invalidated in both builds and is rebuilt when a listed file is gone. A line break in a value given to `write()` or `update()` is refused. An entry that says `type:` is found (C4). #120 replaced the parsers and the serializer, as described below |
+| What `update()` may change | It refuses a change to the ID and to the origin of an entry, on every entry. The status stays free, because keeping and deprecating change it | #118. The keys are `memory_id`, the legacy `id`, and every key that starts with `origin_`. Changing, adding and removing are refused. The value that the file already holds is accepted |
+| A process killed while it writes a proposal | Before, an empty file could stay at the proposal's path, and a repeat then reported the proposal as written (#115). The writer writes the text under a temporary name and links it to the final name, so that a file at the final name is always whole. Where the file system has no hard links, it writes as it did before | #119. A killed writer can leave a file with a temporary name beside the entries. Nothing removes it yet |
+| Doc comments that import from a subpath | Three examples in the SDK imported from `@fractary/codex/memory`, `@fractary/codex/references` and `@fractary/codex/types`. They import from `@fractary/codex`, the only path the package exports | #117 |
+
+**Front matter as YAML (#120).** Reading and writing changed in one pull request, because a YAML reader beside the old serializer and the old `update()` was not safe.
+
+- **Reading.** `js-yaml` reads the block. A plain value is null, `true`, `false` or a number only when it is written as the writer writes it. Every other plain value stays a text, such as `3.10`, `007`, `1e5`, `True` or a date, so a file keeps its values when it is written again. A block that is not valid YAML is read by the old line reader. The block closes at the first line that starts with `---`, as before. The stored index has version 2.
+- **Writing.** `write()`, `update()` and proposal mode write with `js-yaml`. A value must be plain data: a text, a finite number, a boolean, null, or a list or a plain object of those. A key `<<` is refused. The finished text must read back the same, and must load with the default schema of `js-yaml`, before anything is written.
+- **`update()`.** It keeps the body byte for byte, the line endings of the file, and every key. It accepts a key of any name. It refuses a file whose front matter is not YAML and holds a line that the line reader cannot read, and leaves that file as it is.
+- **Existing entries.** A file that the old serializer wrote reads differently where its text is YAML syntax. `title: Fix #12` reads as `Fix`. A backslash inside double quotes is an escape. A value with no quotes that starts with `[`, `{` or `&` is a list, a map or an anchor. The next `update()` writes that reading back. The 27 memory and template files that were checked hold no such text.
+
+**Still open after #120.**
+
+- Proposal mode refuses a timestamp as an origin value, such as `2026-01-28T10:00:00Z`. A plain date was refused before.
+- `update()` loses the comments of the front matter.
+- The `memory_type` of a plain `write()` is not checked against the six types, and it becomes a folder name.
+- The index misses a changed file that keeps its modification time, and a `.md` file that is no entry makes every search rebuild it.
+- Of the tests that #111 named `DEFECT:`, 22 remain: 11 in the tests of the writer (slugs, duplicates and IDs), 7 in those of the searcher, and 4 on front matter that is not YAML or holds comments.
