@@ -46,7 +46,7 @@ interface GitCallError {
 /**
  * Compare by code units, so the order does not depend on the locale
  */
-function compareText(a: string, b: string): number {
+export function compareText(a: string, b: string): number {
   if (a < b) return -1
   if (a > b) return 1
   return 0
@@ -68,7 +68,7 @@ function compareEntries(a: MemoryCommitEntry, b: MemoryCommitEntry): number {
  * Score used for the order. A success count that is not a number gives a
  * score of NaN, which has no place in an order, so it goes last.
  */
-function sortableScore(score: number): number {
+export function sortableScore(score: number): number {
   return Number.isNaN(score) ? Number.NEGATIVE_INFINITY : score
 }
 
@@ -82,7 +82,7 @@ function compareResults(
   return compareEntries(a.entry, b.entry)
 }
 
-function checkLimit(limit: number | undefined): number {
+export function checkLimit(limit: number | undefined): number {
   if (limit === undefined) return DEFAULT_LIMIT
   if (!Number.isInteger(limit) || limit < 0) {
     throw new Error(

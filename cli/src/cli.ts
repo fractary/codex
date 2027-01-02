@@ -10,6 +10,7 @@ import { Command } from 'commander';
 import { configInitializeCommand, configUpdateCommand, configValidateCommand } from './commands/config/index.js';
 import { documentFetchCommand } from './commands/document/index.js';
 import { cacheListCommand, cacheClearCommand, cacheStatsCommand, cacheHealthCommand } from './commands/cache/index.js';
+import { memoryListCommand, memoryShowCommand, memorySearchCommand } from './commands/memory/index.js';
 import { syncCommand } from './commands/sync.js';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
@@ -44,6 +45,11 @@ function createCLI(): Command {
   program.addCommand(cacheClearCommand());     // Clear cache entries
   program.addCommand(cacheStatsCommand());     // Display cache statistics
   program.addCommand(cacheHealthCommand());    // Run diagnostics
+
+  // Memory commands
+  program.addCommand(memoryListCommand());     // List memory entries
+  program.addCommand(memoryShowCommand());     // Show a memory entry by ID
+  program.addCommand(memorySearchCommand());   // Search memory entries
 
   // Sync commands
   program.addCommand(syncCommand());           // Bidirectional sync

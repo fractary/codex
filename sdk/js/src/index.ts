@@ -452,6 +452,11 @@ export {
   type MemoryCommitListOptions,
   type MemoryCommitSearchQuery,
   type MemoryCommitSearchResult,
+  type MemoryEntry,
+  type MemoryListOptions,
+  type MemoryShowOptions,
+  type MemoryReadQuery,
+  type MemoryReadResult,
   type MemoryConfig,
   MEMORY_TYPE_PREFIXES,
   DEFAULT_MEMORY_CONFIG,
@@ -459,6 +464,8 @@ export {
   MemorySearcher,
   // Commit reader
   MemoryCommitReader,
+  // Reader of both
+  MemoryReader,
   // Writer
   MemoryWriter,
 } from './memory/index.js'

@@ -25,6 +25,9 @@ fractary-codex --help
 - [cache-clear](#cache-clear) - Clear cache entries
 - [cache-stats](#cache-stats) - Display cache statistics
 - [cache-health](#cache-health) - Run diagnostics
+- [memory-list](#memory-list) - List memory entries
+- [memory-show](#memory-show) - Show a memory entry by its ID
+- [memory-search](#memory-search) - Search memory entries
 - [sync](#sync) - Sync project with codex repository
 
 ---
@@ -207,6 +210,109 @@ fractary-codex cache-health [options]
 | `--json` | boolean | `false` | Output as JSON |
 
 **Checks:** Configuration, storage providers, SDK client, cache health, type registry.
+
+---
+
+### Memory commands
+
+`memory-list`, `memory-show` and `memory-search` read the memory entries of the project in the current directory. They change no entry.
+
+**What is read:**
+- Without `--at`: the working tree, with the entries synced from other projects. The index file `memory-index.json` is written into the cache folder (`.fractary/codex/cache/`). No other file is written.
+- With `--at <commit>`: the project's own entries as they were at that commit, without a checkout. Nothing is written, not even the index file. Synced entries are not read. It needs git.
+
+Without `--status`, entries of every status are returned, drafts and deprecated entries included.
+
+#### memory-list
+
+List memory entries, ordered by ID.
+
+```bash
+fractary-codex memory-list [options]
+```
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `--type <type>` | string | | Filter: `troubleshooting`, `architectural-decision`, `performance`, `pattern`, `integration`, `convention` |
+| `--status <status>` | string[] | every status | Filter: `draft`, `unverified`, `verified`, `deprecated` (repeatable, or a list with commas) |
+| `--limit <n>` | number | no limit | Max entries to show |
+| `--at <commit>` | string | working tree | Read the entries at a commit: an ID, a branch, a tag, `HEAD~1` |
+| `--json` | boolean | `false` | Output as JSON |
+
+#### memory-show
+
+Show the entry with an ID: its path, hash, source, front matter and body. If several files have the ID, all are shown. An unknown ID is an error, with exit code 1.
+
+```bash
+fractary-codex memory-show <id> [options]
+```
+
+| Argument | Type | Required | Description |
+|----------|------|----------|-------------|
+| `<id>` | string | yes | The whole ID of the entry |
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `--at <commit>` | string | working tree | Read the entry at a commit |
+| `--json` | boolean | `false` | Output as JSON |
+
+#### memory-search
+
+Search memory entries, best score first. Equal scores are ordered by ID.
+
+```bash
+fractary-codex memory-search [options]
+```
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `--text <text>` | string | | Raise the score of entries that match in symptoms, keywords, description or title. It does not leave out the others |
+| `--type <type>` | string | | Filter by memory type |
+| `--category <category>` | string | | Filter by category |
+| `--phase <phase>` | string | | Filter by workflow phase |
+| `--agent <agent>` | string | | Filter by agent name |
+| `--tag <tag>` | string[] | | Filter by any of these tags (repeatable) |
+| `--status <status>` | string[] | every status | Filter by status (repeatable, or a list with commas) |
+| `--limit <n>` | number | `20` | Max entries to show |
+| `--at <commit>` | string | working tree | Read the entries at a commit |
+| `--json` | boolean | `false` | Output as JSON |
+
+**Examples:**
+
+```bash
+fractary-codex memory-list --status unverified,verified
+fractary-codex memory-show MEM-TS-001-esm-import-extension-required
+fractary-codex memory-search --text "Cannot find module" --type troubleshooting
+fractary-codex memory-search --at HEAD --status verified --json
+```
+
+**JSON output** has the same shape for all three commands:
+
+```json
+{
+  "commit": null,
+  "total": 1,
+  "entries": [
+    {
+      "id": "MEM-TS-001-esm-import-extension-required",
+      "path": ".fractary/codex/memory/troubleshooting/MEM-TS-001-esm-import-extension-required.md",
+      "hash": "ea78c14fbd963c452a091a7e8aaf3a2e7a5a81ce",
+      "source": "local",
+      "frontmatter": { "title": "ESM import extension required", "status": "verified" },
+      "body": "...",
+      "score": 20
+    }
+  ]
+}
+```
+
+- `commit`: the full ID of the commit that was read, `null` for the working tree.
+- `total`: the number of matching entries before `--limit` was applied.
+- `path`: from the project root in the working tree, and from the repository root at a commit.
+- `hash`: the git object ID of the file's content. In the working tree it is computed as SHA-1 from the bytes of the file, so it can differ from git's ID when git changes line endings or uses SHA-256.
+- `source`: `local`, or `<org>/<project>` for a synced entry.
+- `body`: in `memory-show` and `memory-search` only.
+- `score`: in `memory-search` only.
 
 ---
 
