@@ -6,7 +6,7 @@
  *
  * @example
  * ```typescript
- * import { MemoryCommitReader, MemorySearcher, MemoryWriter } from '@fractary/codex'
+ * import { MemoryCommitReader, MemoryReader, MemorySearcher, MemoryWriter } from '@fractary/codex'
  *
  * // Search for relevant memories
  * const searcher = new MemorySearcher('/path/to/project')
@@ -47,6 +47,11 @@
  *   text: 'Cannot find module',
  *   statuses: ['unverified', 'verified'],
  * })
+ *
+ * // List, show or search, in the working tree or at a commit
+ * const memories = new MemoryReader('/path/to/project')
+ * const { commit, total, entries } = memories.list({ at: 'HEAD', limit: 10 })
+ * const shown = memories.show('MEM-TS-001-esm-import-extension-required')
  * ```
  */
 
@@ -67,6 +72,11 @@ export {
   type MemoryCommitListOptions,
   type MemoryCommitSearchQuery,
   type MemoryCommitSearchResult,
+  type MemoryEntry,
+  type MemoryListOptions,
+  type MemoryShowOptions,
+  type MemoryReadQuery,
+  type MemoryReadResult,
   type MemoryConfig,
   MEMORY_TYPE_PREFIXES,
   DEFAULT_MEMORY_CONFIG,
@@ -77,6 +87,9 @@ export { MemorySearcher } from './searcher.js'
 
 // Commit reader
 export { MemoryCommitReader } from './commit-reader.js'
+
+// Reader of both
+export { MemoryReader } from './reader.js'
 
 // Writer
 export { MemoryWriter } from './writer.js'

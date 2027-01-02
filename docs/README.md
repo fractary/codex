@@ -33,6 +33,9 @@ Organized by what you want to do. Each guide shows all available interfaces (SDK
 | Cache stats | — | `cache-stats` | `codex_cache_stats` | — |
 | Cache health | `client.getHealthChecks()` | `cache-health` | `codex_cache_health` | — |
 | List file sources | — | — | `codex_file_sources_list` | — |
+| List memory entries | `MemoryReader.list()` | `memory-list` | — | — |
+| Show a memory entry | `MemoryReader.show(id)` | `memory-show` | — | — |
+| Search memory entries | `MemoryReader.search(query)` | `memory-search` | — | — |
 | Sync | — | `sync` | — | `/fractary-codex-sync` |
 | Initialize config | — | `config-init` | — | `/fractary-codex-config init` |
 | Update config | — | `config-update` | — | `/fractary-codex-config update` |

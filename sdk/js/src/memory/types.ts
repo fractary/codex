@@ -194,6 +194,74 @@ export interface MemoryCommitSearchResult {
 }
 
 /**
+ * Memory entry as MemoryReader gives it, from the working tree or a commit
+ */
+export interface MemoryEntry {
+  /** The memory_id, else the legacy id. Empty when the entry has neither */
+  id: string
+  /**
+   * Path of the file, with forward slashes. In the working tree it starts at
+   * the project root, at a commit at the repository root.
+   */
+  path: string
+  /**
+   * Git object ID of the file's content
+   *
+   * In the working tree it is the SHA-1 of the file's bytes, taken as git does
+   * for a blob. It equals git's object ID in a repository with SHA-1 object
+   * IDs, when git stores the file as it is, with no filter and no change of
+   * line endings.
+   */
+  hash: string
+  /** 'local', or <org>/<project> for a synced entry. At a commit always 'local' */
+  source: 'local' | string
+  frontmatter: MemoryFrontmatter
+  /** Text after the front matter */
+  body: string
+  /** Relevance score. Set by a search only */
+  score?: number
+}
+
+/**
+ * Result of listing, showing or searching memories with MemoryReader
+ */
+export interface MemoryReadResult {
+  /** Full ID of the commit that was read, null for the working tree */
+  commit: string | null
+  /** Number of matching entries, before the limit was applied */
+  total: number
+  entries: MemoryEntry[]
+}
+
+/**
+ * Options for showing a memory with MemoryReader
+ */
+export interface MemoryShowOptions {
+  /**
+   * Anything git resolves to a commit: an ID, a branch, a tag, HEAD~1.
+   * Without it the working tree is read, synced memories included.
+   */
+  at?: string
+}
+
+/**
+ * Options for listing memories with MemoryReader
+ */
+export interface MemoryListOptions extends MemoryShowOptions {
+  /** Filter by memory type */
+  memory_type?: MemoryType
+  /** Filter by any of these statuses. An empty list matches no entry. */
+  statuses?: MemoryStatus[]
+  /** Maximum entries to return (default: no limit). 0 returns none */
+  limit?: number
+}
+
+/**
+ * Search query for MemoryReader. A limit of 0 returns no entries.
+ */
+export interface MemoryReadQuery extends MemorySearchQuery, MemoryShowOptions {}
+
+/**
  * Which writer, run and step a proposal came from
  */
 export interface MemoryProposalOrigin {
