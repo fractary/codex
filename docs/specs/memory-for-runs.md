@@ -141,7 +141,7 @@ All seven are answered in §9.
 
 ## 9. Answers of the owner
 
-Given on 2027-01-01. Question 2 was answered earlier, with the go for MR2 to MR5. Pull request #111 added the tests, and #112 to #115 built MR4, MR5, MR2 and MR3. Pull requests #117 to #120 then built the four matters of the second table, and #123 built the first half of MR7. Nothing else in this section is built.
+Given on 2027-01-01. Question 2 was answered earlier, with the go for MR2 to MR5. Pull request #111 added the tests, and #112 to #115 built MR4, MR5, MR2 and MR3. Pull requests #117 to #120 then built the four matters of the second table, and #123 and #124 built MR7. Nothing else in this section is built.
 
 **To the questions of §8.**
 
@@ -171,7 +171,9 @@ Given on 2027-01-01. Question 2 was answered earlier, with the go for MR2 to MR5
 - **`update()`.** It keeps the body byte for byte, the line endings of the file, and every key. It accepts a key of any name. It refuses a file whose front matter is not YAML and holds a line that the line reader cannot read, and leaves that file as it is.
 - **Existing entries.** A file that the old serializer wrote reads differently where its text is YAML syntax. `title: Fix #12` reads as `Fix`. A backslash inside double quotes is an escape. A value with no quotes that starts with `[`, `{` or `&` is a list, a map or an anchor. The next `update()` writes that reading back. The 27 memory and template files that were checked hold no such text.
 
-**MR7, first half (#123).** The key is `sync.to_codex.memory_statuses`. Without it every entry is sent. With it, a send takes an entry only when its status is in the list, and an entry with no status is not sent. An entry is a file under `memory/**` or `.fractary/codex/memory/**` whose front matter reads as one. When an entry that is held back has a copy in the codex repository, the send removes that copy, so an entry that was deprecated does not stay there as a kept one. The owner chose this on 2027-01-02. A pull is not changed, and a project that already pulled such an entry keeps its copy. The second half of MR7, the commit that a pull read, is not built. Nothing writes the sync manifest today, so the pull will start to write one, in the cache folder.
+**MR7, first half (#123).** The key is `sync.to_codex.memory_statuses`. Without it every entry is sent. With it, a send takes an entry only when its status is in the list, and an entry with no status is not sent. An entry is a file under `memory/**` or `.fractary/codex/memory/**` whose front matter reads as one. When an entry that is held back has a copy in the codex repository, the send removes that copy, so an entry that was deprecated does not stay there as a kept one. The owner chose this on 2027-01-02. A pull is not changed, and a project that already pulled such an entry keeps its copy.
+
+**MR7, second half (#124).** Nothing wrote the sync manifest before, so a pull now starts to write one: `sync-manifest.json` at the top of the cache folder, which git ignores. It names the commit of the codex repository that the last pull read, as `codexCommit`. Each entry names the commit that its file was read at, so an entry that a later pull does not hold keeps the commit it came from. A send and a dry run write no manifest. Nothing reads the manifest yet to decide anything. The CLI must ask for the SDK of the same release, because an older SDK would write the manifest without the commit.
 
 **Still open after #120.**
 

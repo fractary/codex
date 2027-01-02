@@ -17,7 +17,8 @@ import type {
   SyncDirection,
   SyncOptions,
   SyncConfig,
-  SyncPlan
+  SyncPlan,
+  SyncResult
 } from '@fractary/codex';
 import { formatBytes, formatDuration, calculateContentHash } from '@fractary/codex';
 import { readYamlConfig } from '../config/migrate-config';
@@ -182,8 +183,7 @@ export function syncCommand(): Command {
         // Create SyncManager
         const syncManager = createSyncManager({
           localStorage,
-          config: config.sync as Partial<SyncConfig>,
-          manifestPath: path.join(process.cwd(), '.fractary', '.codex-sync-manifest.json')
+          config: config.sync as Partial<SyncConfig>
         });
 
         // Get include patterns from config or use defaults
@@ -269,6 +269,7 @@ export function syncCommand(): Command {
         let plan;
         let routingScan;
         let codexRepoPath: string | undefined;
+        let codexCommit: string | undefined;
 
         // Use routing-aware sync for from-codex direction
         if (direction === 'from-codex') {
@@ -288,7 +289,7 @@ export function syncCommand(): Command {
 
             if (!options.json) {
               console.log(chalk.dim(`  Codex cloned to: ${codexRepoPath}`));
-              console.log(chalk.dim('  Scanning for files routing to this project...\n'));
+              console.log(chalk.dim('  Scanning for files routing to this project...'));
             } else {
               console.log(JSON.stringify({
                 info: 'Routing-aware sync: cloned codex repository and scanning for files targeting this project',
@@ -324,6 +325,16 @@ export function syncCommand(): Command {
               console.log(chalk.dim(`  3. Verify repo exists: ${config.organization}/${(config as any).codex_repo || 'codex'}`));
             }
             process.exit(1);
+          }
+
+          try {
+            const { readCodexCommit } = await import('../utils/codex-repository.js');
+            codexCommit = await readCodexCommit(codexRepoPath);
+            if (!options.json) {
+              console.log(chalk.dim(`  Codex commit: ${codexCommit.slice(0, 7)}\n`));
+            }
+          } catch {
+            console.warn(chalk.dim('  Could not read the commit of the codex repository. The sync manifest will not name it.\n'));
           }
 
           // Use temp clone path for routing scan
@@ -410,12 +421,33 @@ export function syncCommand(): Command {
 
         const { heldBack, others: inSync } = splitSkipped(plan);
 
+        // Only a pull reads a commit, and only its output names one
+        const commitOutput = direction === 'from-codex' ? { codexCommit: codexCommit ?? null } : {};
+
+        // For from-codex: record what the pull read in the manifest
+        const recordPulled = async (failed: SyncResult['errors']) => {
+          if (direction !== 'from-codex') return;
+          const { recordPull } = await import('../utils/sync-manifest.js');
+          await recordPull({
+            localStorage,
+            organization: config.organization,
+            project: projectName,
+            plan,
+            failed,
+            codexCommit
+          });
+        };
+
         if (plan.totalFiles === 0) {
+          if (!options.dryRun) {
+            await recordPulled([]);
+          }
           if (options.json) {
             console.log(JSON.stringify({
               project: projectName,
               organization: config.organization,
               workId: options.workId || null,
+              ...commitOutput,
               files: [],
               synced: 0,
               skipped: plan.skipped.length,
@@ -446,6 +478,7 @@ export function syncCommand(): Command {
             direction,
             dryRun: options.dryRun || false,
             workId: options.workId || null,
+            ...commitOutput,
             plan: {
               totalFiles: plan.totalFiles,
               totalBytes: plan.totalBytes,
@@ -470,6 +503,7 @@ export function syncCommand(): Command {
 
           // Execute and add results
           const result = await syncManager.executePlan(plan, syncOptions);
+          await recordPulled(result.errors);
 
           // For to-codex: commit and push changes to codex repository
           let pushResult: { pushed: boolean; message: string } | undefined;
@@ -583,6 +617,7 @@ export function syncCommand(): Command {
         const startTime = Date.now();
         const result = await syncManager.executePlan(plan, syncOptions);
         const duration = Date.now() - startTime;
+        await recordPulled(result.errors);
 
         // For to-codex: commit and push changes to codex repository
         if (direction === 'to-codex' && codexRepoPath && result.synced > 0) {
