@@ -17,9 +17,19 @@ export type MemoryType =
   | 'convention'
 
 /**
+ * The memory lifecycle statuses
+ */
+export const MEMORY_STATUSES = [
+  'draft',
+  'unverified',
+  'verified',
+  'deprecated',
+] as const
+
+/**
  * Memory lifecycle status
  */
-export type MemoryStatus = 'draft' | 'unverified' | 'verified' | 'deprecated'
+export type MemoryStatus = (typeof MEMORY_STATUSES)[number]
 
 /**
  * Memory type prefix mapping for ID generation

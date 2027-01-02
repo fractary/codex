@@ -4,6 +4,7 @@
 
 import { describe, it, expect } from 'vitest'
 import {
+  CodexConfigSchema,
   FromCodexSyncConfigSchema,
   DirectionalSyncConfigSchema,
   DirectionalSyncSchema,
@@ -131,6 +132,52 @@ describe('DirectionalSyncConfigSchema (to_codex)', () => {
 })
 
 describe('DirectionalSyncSchema', () => {
+  describe('to_codex.memory_statuses', () => {
+    const parse = (memory_statuses: unknown) =>
+      DirectionalSyncSchema.safeParse({
+        to_codex: { include: ['memory/**'], memory_statuses },
+      })
+
+    it.each([
+      [['unverified', 'verified']],
+      [['draft', 'unverified', 'verified', 'deprecated']],
+      [[]],
+    ])('should accept and keep %j', statuses => {
+      const result = parse(statuses)
+      expect(result.success).toBe(true)
+      expect(result.data?.to_codex?.memory_statuses).toEqual(statuses)
+    })
+
+    it('should add nothing when the key is absent', () => {
+      const result = DirectionalSyncSchema.parse({
+        to_codex: { include: ['memory/**'] },
+      })
+      expect(result).toEqual({ to_codex: { include: ['memory/**'] } })
+    })
+
+    it.each([['verified'], [null], [{ verified: true }], [['kept']], [[1]]])(
+      'should refuse %j and name the key',
+      statuses => {
+        const result = parse(statuses)
+        expect(result.success).toBe(false)
+        expect(result.error?.issues[0]?.path.slice(0, 2)).toEqual([
+          'to_codex',
+          'memory_statuses',
+        ])
+      }
+    )
+
+    it('should keep the key through the schema of the whole config', () => {
+      const config = CodexConfigSchema.parse({
+        organizationSlug: 'org',
+        sync: {
+          to_codex: { include: ['memory/**'], memory_statuses: ['verified'] },
+        },
+      })
+      expect(config.sync?.to_codex?.memory_statuses).toEqual(['verified'])
+    })
+  })
+
   it('should validate complete sync config', () => {
     const result = DirectionalSyncSchema.safeParse({
       to_codex: {

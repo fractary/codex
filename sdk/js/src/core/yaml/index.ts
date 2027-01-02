@@ -8,6 +8,7 @@
 import * as fs from 'fs/promises'
 import * as yaml from 'js-yaml'
 import { expandEnvVarsInConfig, type ExpandEnvOptions } from '../env/index.js'
+import type { MemoryStatus } from '../../memory/types.js'
 
 /**
  * Storage provider type
@@ -139,6 +140,11 @@ export interface PermissionsConfig {
 export interface DirectionalSyncConfig {
   include: string[]
   exclude?: string[]
+  /**
+   * Statuses of the memory entries that are sent. Read for to_codex only.
+   * Without it every entry is sent, and with an empty list none is.
+   */
+  memory_statuses?: MemoryStatus[]
 }
 
 /**

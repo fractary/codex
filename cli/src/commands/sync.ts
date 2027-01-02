@@ -16,7 +16,8 @@ import * as path from 'path';
 import type {
   SyncDirection,
   SyncOptions,
-  SyncConfig
+  SyncConfig,
+  SyncPlan
 } from '@fractary/codex';
 import { formatBytes, formatDuration, calculateContentHash } from '@fractary/codex';
 import { readYamlConfig } from '../config/migrate-config';
@@ -64,6 +65,32 @@ async function commitAndPushToCodex(
   } catch (error: any) {
     return { pushed: false, message: error.message };
   }
+}
+
+/**
+ * Skipped files of a plan, with the memory entries that are held back by their
+ * status apart from the others. The SDK names the config key in their reason.
+ */
+function splitSkipped(plan: SyncPlan): { heldBack: SyncPlan['skipped']; others: number } {
+  const heldBack = plan.skipped.filter(f => f.reason?.includes('sync.to_codex.memory_statuses'));
+  return { heldBack, others: plan.skipped.length - heldBack.length };
+}
+
+/**
+ * List the memory entries that are held back, and which of them are removed
+ * from the codex repository.
+ */
+function printHeldBack(plan: SyncPlan): void {
+  const { heldBack } = splitSkipped(plan);
+  if (heldBack.length === 0) return;
+
+  const removed = new Set(plan.files.filter(f => f.operation === 'delete').map(f => f.path));
+  console.log(chalk.yellow(`Memory entries held back: ${heldBack.length}`));
+  for (const file of heldBack) {
+    const note = removed.has(file.path) ? ' (to be removed from the codex repository)' : '';
+    console.log(chalk.dim(`  • ${file.path}: ${file.reason}${note}`));
+  }
+  console.log('');
 }
 
 export function syncCommand(): Command {
@@ -381,6 +408,8 @@ export function syncCommand(): Command {
           plan.target = path.join(codexRepoPath, 'projects', projectName);
         }
 
+        const { heldBack, others: inSync } = splitSkipped(plan);
+
         if (plan.totalFiles === 0) {
           if (options.json) {
             console.log(JSON.stringify({
@@ -391,13 +420,16 @@ export function syncCommand(): Command {
               synced: 0,
               skipped: plan.skipped.length,
               status: 'success',
-              message: plan.skipped.length > 0
-                ? `No files to sync - ${plan.skipped.length} already in sync`
-                : 'No files to sync'
+              message: [
+                'No files to sync',
+                inSync > 0 ? ` - ${inSync} already in sync` : '',
+                heldBack.length > 0 ? ` - memory entries held back: ${heldBack.length}` : ''
+              ].join('')
             }, null, 2));
           } else {
-            if (plan.skipped.length > 0) {
-              console.log(chalk.green(`✓ All files already in sync (${plan.skipped.length} files)`));
+            printHeldBack(plan);
+            if (inSync > 0) {
+              console.log(chalk.green(`✓ All ${heldBack.length > 0 ? 'other ' : ''}files already in sync (${inSync} files)`));
             } else {
               console.log(chalk.yellow('No files to sync.'));
             }
@@ -512,10 +544,12 @@ export function syncCommand(): Command {
           console.log('');
         }
 
-        if (plan.skipped.length > 0) {
-          console.log(chalk.dim(`${plan.skipped.length} files already in sync (skipped)`));
+        if (inSync > 0) {
+          console.log(chalk.dim(`${inSync} files already in sync (skipped)`));
           console.log('');
         }
+
+        printHeldBack(plan);
 
         if (options.dryRun) {
           console.log(chalk.blue('Dry run - would sync:\n'));
@@ -566,16 +600,16 @@ export function syncCommand(): Command {
         if (result.success) {
           console.log(chalk.green(`✓ Sync completed successfully`));
           console.log(chalk.dim(`  Synced: ${result.synced} files`));
-          if (result.skipped > 0) {
-            console.log(chalk.dim(`  Already in sync: ${result.skipped} files`));
+          if (inSync > 0) {
+            console.log(chalk.dim(`  Already in sync: ${inSync} files`));
           }
           console.log(chalk.dim(`  Duration: ${formatDuration(duration)}`));
         } else {
           console.log(chalk.yellow(`⚠ Sync completed with errors`));
           console.log(chalk.green(`  Synced: ${result.synced} files`));
           console.log(chalk.red(`  Failed: ${result.failed} files`));
-          if (result.skipped > 0) {
-            console.log(chalk.dim(`  Already in sync: ${result.skipped} files`));
+          if (inSync > 0) {
+            console.log(chalk.dim(`  Already in sync: ${inSync} files`));
           }
 
           if (result.errors.length > 0) {

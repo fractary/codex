@@ -4,6 +4,7 @@
  * Coordinates sync operations between local files and codex repository.
  */
 
+import path from 'path'
 import type { LocalStorage } from '../storage/local.js'
 import type {
   SyncPlan,
@@ -17,6 +18,7 @@ import type {
 import { DEFAULT_SYNC_CONFIG } from './types.js'
 import { createSyncPlan, estimateSyncTime, type FileInfo } from './planner.js'
 import { calculateContentHash } from '../cache/entry.js'
+import { checkMemoryStatuses, findHeldBackEntries } from './memory-statuses.js'
 import { scanCodexWithRouting, type RoutingScanResult } from './routing-scanner.js'
 
 /**
@@ -171,6 +173,10 @@ export class SyncManager {
   /**
    * Create a sync plan
    *
+   * For a send, a memory entry whose status is not in
+   * to_codex.memory_statuses is skipped, and its copy in the target is
+   * deleted. Without that key nothing is held back.
+   *
    * @param _org - Organization (reserved for future use)
    * @param _project - Project (reserved for future use)
    * @param sourceDir - Source directory to sync from
@@ -184,11 +190,20 @@ export class SyncManager {
     targetFiles: FileInfo[],
     options?: SyncOptions
   ): Promise<SyncPlan> {
+    const direction = options?.direction ?? this.config.defaultDirection
+    const memoryStatuses =
+      direction === 'from-codex'
+        ? undefined
+        : checkMemoryStatuses(this.config.to_codex?.memory_statuses)
+
     let sourceFiles: FileInfo[]
+    // Pre-matched paths start at sourceDir, and scanned ones hold it already
+    let readFrom = ''
 
     // Use pre-matched sourceFiles if provided (bypasses internal scanning)
     if (options?.sourceFiles && options.sourceFiles.length > 0) {
       sourceFiles = options.sourceFiles
+      readFrom = sourceDir
     } else {
       // Fall back to internal file scanning
       sourceFiles = await this.listLocalFiles(sourceDir)
@@ -207,11 +222,20 @@ export class SyncManager {
       }
     }
 
+    const heldBack =
+      memoryStatuses &&
+      (await findHeldBackEntries(
+        sourceFiles.map((file) => file.path),
+        memoryStatuses,
+        (file) => this.localStorage.readText(path.join(readFrom, file))
+      ))
+
     const plan = createSyncPlan(
       sourceFiles,
       targetFiles,
       options ?? {},
-      this.config
+      this.config,
+      heldBack
     )
 
     plan.estimatedTime = estimateSyncTime(plan)

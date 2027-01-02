@@ -43,6 +43,11 @@
               "type": "array",
               "items": { "type": "string" },
               "description": "Glob patterns to exclude from to-codex sync"
+            },
+            "memory_statuses": {
+              "type": "array",
+              "items": { "type": "string", "enum": ["draft", "unverified", "verified", "deprecated"] },
+              "description": "Statuses of the memory entries to send (default: all). An entry with another status, or with none, is not sent, and is removed from the codex repository if it was sent before"
             }
           }
         },
