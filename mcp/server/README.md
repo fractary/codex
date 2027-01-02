@@ -55,6 +55,9 @@ fractary-codex-mcp --port 3000 --host localhost
 | `codex_cache_stats` | Get cache statistics |
 | `codex_cache_health` | Run health diagnostics |
 | `codex_file_sources_list` | List file plugin sources |
+| `codex_memory_list` | List memory entries |
+| `codex_memory_show` | Show a memory entry by its ID |
+| `codex_memory_search` | Search memory entries |
 
 ### codex_document_fetch
 
@@ -98,6 +101,92 @@ Run diagnostics on the codex setup.
 ### codex_file_sources_list
 
 List file plugin sources configured in `.fractary/config.yaml`. No parameters.
+
+### codex_memory_list
+
+List the memory entries of the project, ordered by ID, without their body.
+
+**Parameters:**
+- `type` (string, optional) - Filter by memory type: `troubleshooting`, `architectural-decision`, `performance`, `pattern`, `integration` or `convention`
+- `status` (string[], optional) - Filter by any of these statuses: `draft`, `unverified`, `verified`, `deprecated` (default: every status)
+- `limit` (integer, optional) - Maximum number of entries to return, 0 or more (default: no limit)
+- `at` (string, optional) - Read the entries as they were at a commit: an ID, a branch, a tag, `HEAD~1` (default: the working tree)
+
+### codex_memory_show
+
+Show the memory entry with an ID, with its body. If several files have the ID, all are returned. An unknown ID is an error.
+
+**Parameters:**
+- `id` (string, required) - The whole ID of the entry
+- `at` (string, optional) - Read the entry as it was at a commit (default: the working tree)
+
+### codex_memory_search
+
+Search the memory entries, best score first. Equal scores are ordered by ID.
+
+**Parameters:**
+- `text` (string, optional) - Raise the score of entries that match in symptoms, keywords, description or title. It does not leave out the others
+- `type` (string, optional) - Filter by memory type
+- `category` (string, optional) - Filter by category
+- `phase` (string, optional) - Filter by workflow phase
+- `agent` (string, optional) - Filter by agent name
+- `tags` (string[], optional) - Filter by any of these tags
+- `status` (string[], optional) - Filter by any of these statuses (default: every status)
+- `limit` (integer, optional) - Maximum number of entries to return, 0 or more (default: 20)
+- `at` (string, optional) - Read the entries as they were at a commit (default: the working tree)
+- `includeBody` (boolean, optional) - Return the body of each entry (default: `false`)
+
+**Example call:**
+
+```json
+{
+  "name": "codex_memory_search",
+  "arguments": {
+    "text": "Cannot find module",
+    "type": "troubleshooting",
+    "status": ["unverified", "verified"],
+    "at": "HEAD"
+  }
+}
+```
+
+### Notes on the memory tools
+
+The three tools only read. They change no entry. The project is the one in the working directory of the server.
+
+- Without `at`, they read the working tree, with the entries synced from other projects. The index file `memory-index.json` is written into the cache folder (`.fractary/codex/cache/`), and no other file.
+- With `at`, they read the project's own entries at that commit. Nothing is written, not even the index file. Synced entries are not read. It needs git.
+- Without `status`, entries of every status are returned, drafts and deprecated entries included.
+
+The result is JSON, with the same shape for all three tools:
+
+```json
+{
+  "commit": null,
+  "total": 1,
+  "entries": [
+    {
+      "id": "MEM-TS-001-esm-import-extension-required",
+      "path": ".fractary/codex/memory/troubleshooting/MEM-TS-001-esm-import-extension-required.md",
+      "hash": "ea78c14fbd963c452a091a7e8aaf3a2e7a5a81ce",
+      "source": "local",
+      "frontmatter": { "title": "ESM import extension required", "status": "verified" },
+      "body": "...",
+      "score": 20
+    }
+  ]
+}
+```
+
+- `commit`: the full ID of the commit that was read, `null` for the working tree.
+- `total`: the number of matching entries before `limit` was applied.
+- `path`: from the project root in the working tree, and from the repository root at a commit.
+- `hash`: the git object ID of the file's content. In the working tree it is computed as SHA-1 from the bytes of the file, so it can differ from git's ID when git changes line endings or uses SHA-256.
+- `source`: `local`, or `<org>/<project>` for a synced entry.
+- `body`: in `codex_memory_show`, and in `codex_memory_search` with `includeBody: true`.
+- `score`: in `codex_memory_search` only.
+
+An argument that is not valid, such as an unknown status or a commit that does not exist, gives a tool error with a message.
 
 ## Configuration
 
