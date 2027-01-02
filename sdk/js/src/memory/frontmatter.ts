@@ -37,8 +37,9 @@ function readNumber(text: string): number | null {
  * null (or nothing), true, false, and the numbers of readNumber. There are no
  * dates and no merge keys.
  *
- * The writer uses the core schema. That one takes more texts for something
- * else, so the writer puts quotes around every text that is read as one here.
+ * The writer uses the core schema, and the default schema for the origin. Those
+ * take more texts for something else, so the writer puts quotes around every
+ * text that is read as one here.
  */
 const READ_SCHEMA = yaml.FAILSAFE_SCHEMA.extend({
   implicit: [

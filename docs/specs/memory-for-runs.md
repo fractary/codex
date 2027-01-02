@@ -167,13 +167,12 @@ Given on 2027-01-01. Question 2 was answered earlier, with the go for MR2 to MR5
 **Front matter as YAML (#120).** Reading and writing changed in one pull request, because a YAML reader beside the old serializer and the old `update()` was not safe.
 
 - **Reading.** `js-yaml` reads the block. A plain value is null, `true`, `false` or a number only when it is written as the writer writes it. Every other plain value stays a text, such as `3.10`, `007`, `1e5`, `True` or a date, so a file keeps its values when it is written again. A block that is not valid YAML is read by the old line reader. The block closes at the first line that starts with `---`, as before. The stored index has version 2.
-- **Writing.** `write()`, `update()` and proposal mode write with `js-yaml`. A value must be plain data: a text, a finite number, a boolean, null, or a list or a plain object of those. A key `<<` is refused. The finished text must read back the same, and must load with the default schema of `js-yaml`, before anything is written.
+- **Writing.** `write()`, `update()` and proposal mode write with `js-yaml`. A value must be plain data: a text, a finite number, a boolean, null, or a list or a plain object of those. A key `<<` is refused. The finished text must read back the same, and must load with the default schema of `js-yaml`, before anything is written. The value of a top-level key that starts with `origin_` is written in quotes when it looks like a date, so that a standard YAML reader takes it as text.
 - **`update()`.** It keeps the body byte for byte, the line endings of the file, and every key. It accepts a key of any name. It refuses a file whose front matter is not YAML and holds a line that the line reader cannot read, and leaves that file as it is.
 - **Existing entries.** A file that the old serializer wrote reads differently where its text is YAML syntax. `title: Fix #12` reads as `Fix`. A backslash inside double quotes is an escape. A value with no quotes that starts with `[`, `{` or `&` is a list, a map or an anchor. The next `update()` writes that reading back. The 27 memory and template files that were checked hold no such text.
 
 **Still open after #120.**
 
-- Proposal mode refuses a timestamp as an origin value, such as `2026-01-28T10:00:00Z`. A plain date was refused before.
 - `update()` loses the comments of the front matter.
 - The `memory_type` of a plain `write()` is not checked against the six types, and it becomes a folder name.
 - The index misses a changed file that keeps its modification time, and a `.md` file that is no entry makes every search rebuild it.

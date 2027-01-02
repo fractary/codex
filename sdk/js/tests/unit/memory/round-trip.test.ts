@@ -426,6 +426,120 @@ describe('memory round trip', () => {
     })
   })
 
+  describe('a text that looks like a date', () => {
+    const DATES = [
+      '2026-01-28',
+      '2026-01-28 10:00:00',
+      '2026-01-28T10:00:00Z',
+      '2026-01-28T10:00:00.5+02:00',
+    ]
+
+    it.each(DATES)('should get quotes as an origin only: %s', date => {
+      const { memory_id, file_path } = write(date, 'Text', {
+        created: date,
+        tags: [date],
+        extra: { origin_x: date, list: [{ origin_run_id: date }] },
+        my_origin_x: date,
+        origin: date,
+        origin_run_id: date,
+      })
+      const lines = [
+        '---',
+        `title: ${date}`,
+        'description: Text',
+        'memory_type: pattern',
+        `memory_id: ${memory_id}`,
+        'status: draft',
+        `created: ${date}`,
+        'verified: false',
+        'success_count: 0',
+        'tags:',
+        `  - ${date}`,
+        'extra:',
+        `  origin_x: ${date}`,
+        '  list:',
+        `    - origin_run_id: ${date}`,
+        `my_origin_x: ${date}`,
+        `origin: ${date}`,
+        `origin_run_id: '${date}'`,
+      ]
+      const end = ['---', '', 'Body', '']
+      expect(read(file_path)).toBe([...lines, ...end].join('\n'))
+
+      writer.update(memory_id, {})
+      expect(read(file_path)).toBe(
+        [...lines, 'updated: 2024-03-05', ...end].join('\n')
+      )
+    })
+
+    it.each(DATES)(
+      'should get quotes from update() of a file written by hand: %s',
+      date => {
+        for (const eol of ['\n', '\r\n']) {
+          const text = (origin: string, more: string): string =>
+            `---\nid: a\ncreated: ${date}\norigin_run_id: ${origin}\n${more}---\nBody`.replace(
+              /\n/g,
+              eol
+            )
+          const file = put(text(date, ''))
+          expect(search().origin_run_id).toBe(date)
+          const same = { origin_run_id: date } as Partial<MemoryFrontmatter>
+          for (const changes of [{}, same]) {
+            writer.update('held', changes)
+            expect(read(file)).toBe(text(`'${date}'`, 'updated: 2024-03-05\n'))
+            expect(search().origin_run_id).toBe(date)
+          }
+        }
+      }
+    )
+  })
+
+  // The writer writes one key at a time
+  it('should write the same text as one dump of the whole mapping', () => {
+    // The same numbers on every run
+    let seed = 1
+    const random = (below: number): number => {
+      seed = (seed * 48271) % 2147483647
+      return seed % below
+    }
+    const texts = [...AWKWARD.filter(text => text !== '<<'), 'x'.repeat(1100)]
+    const text = (): string => texts[random(texts.length)]!
+    const value = (depth: number): unknown => {
+      const kind = random(depth < 3 ? 8 : 5)
+      if (kind < 3) return text()
+      if (kind === 3) return [0, -1.5, 1e21, true, false][random(5)]
+      if (kind === 4) return [[], {}, null][random(depth > 0 ? 3 : 2)]
+      const items = Array.from({ length: random(4) }, () => value(depth + 1))
+      return kind < 6
+        ? items
+        : Object.fromEntries(items.map((item, i) => [`${text()}${i}`, item]))
+    }
+
+    for (let i = 0; i < 300; i++) {
+      const frontmatter: Record<string, unknown> = { origin_x: 'true' }
+      for (let n = random(6); n > 0; n--) {
+        frontmatter[random(2) ? text() : `k${n}`] = value(0)
+      }
+      const { memory_id, file_path } = write('Sample', 'Text', frontmatter)
+      const whole = yaml.dump(
+        {
+          title: 'Sample',
+          description: 'Text',
+          memory_type: 'pattern',
+          memory_id,
+          status: 'draft',
+          created: '2024-03-05',
+          verified: false,
+          success_count: 0,
+          ...frontmatter,
+        },
+        { schema: yaml.CORE_SCHEMA, lineWidth: -1, noRefs: true }
+      )
+      expect(read(file_path)).toBe(`---\n${whole}---\n\nBody\n`)
+      fs.rmSync(path.join(root, '.fractary'), { recursive: true })
+    }
+  })
+
   describe('numbers', () => {
     it.each([NaN, Infinity, -Infinity])('should refuse %s', number => {
       const reason = `must hold plain data only, not the number ${number}`

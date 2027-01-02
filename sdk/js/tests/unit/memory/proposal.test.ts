@@ -616,19 +616,65 @@ describe('memory/writer proposals', () => {
       })
     })
 
-    // The memory parser keeps each of these as the same text. A reader with the
-    // default schema of js-yaml makes it a date.
-    it.each(['2026-12-31', '2026-12-31T10:00:00Z'])(
-      'should refuse the value %j, which YAML can read as a date',
-      value => {
-        for (const key of ['writer', 'run_id', 'step_id']) {
-          expectRefused(
-            proposal({ proposal: { origin: { ...ORIGIN, [key]: value } } }),
-            `origin.${key} would not be read the same by a YAML reader: ${JSON.stringify(value)}`
+    // Without quotes, a reader with the default schema of js-yaml makes each of
+    // these a date
+    describe.each([
+      '2026-12-31',
+      '2026-12-31T10:00:00Z',
+      '2026-01-28',
+      '2026-01-28 10:00:00',
+      '2026-01-28T10:00:00Z',
+      '2026-01-28T10:00:00.5+02:00',
+    ])('the value %j, which YAML can read as a date', value => {
+      it.each(['writer', 'run_id', 'step_id'])(
+        'should be accepted as %s and read back as the same text',
+        key => {
+          const origin = { ...ORIGIN, [key]: value }
+          const expected = {
+            origin_writer: origin.writer,
+            origin_run_id: origin.run_id,
+            origin_step_id: origin.step_id,
+          }
+          const { memory_id, file_path } = writer.write(
+            proposal({ proposal: { origin } })
           )
+          const expectSame = (): void => {
+            const text = read(file_path)
+            expect(text).toContain(`\norigin_${key}: '${value}'\n`)
+            expect(yaml.load(text.split(/^---$/m)[1]!)).toMatchObject(expected)
+
+            const found = new MemorySearcher(root).search({})
+            expect(found.map(r => r.entry.frontmatter)).toMatchObject([
+              expected,
+            ])
+            const listed = new MemoryCommitReader(root).list({ at: commit() })
+            expect(listed.map(e => e.frontmatter)).toMatchObject([expected])
+          }
+          expectSame()
+
+          writer.update(memory_id, { status: 'unverified' })
+          expect(read(file_path)).toContain('\nstatus: unverified\n')
+          expectSame()
+
+          const same = { [`origin_${key}`]: value, status: 'verified' }
+          writer.update(memory_id, same as Partial<MemoryFrontmatter>)
+          expect(read(file_path)).toContain('\nstatus: verified\n')
+          expectSame()
         }
-      }
-    )
+      )
+
+      it('should be in the hash of the ID as it is given', () => {
+        const origin = { writer: value, run_id: value, step_id: value }
+        const options = proposal({ proposal: { origin } })
+        const source = [options.memory_type, options.title, value, value, value]
+        const hash = createHash('sha256')
+          .update(JSON.stringify(source))
+          .digest('hex')
+        expect(writer.write(options).memory_id).toBe(
+          `MEM-TS-h${hash.slice(0, 10)}-build-fails-on-missing-module`
+        )
+      })
+    })
 
     it.each([undefined, null, '', 12])('should refuse the field %j', value => {
       for (const key of ['writer', 'run_id', 'step_id']) {
